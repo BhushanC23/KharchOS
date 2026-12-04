@@ -3,17 +3,28 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import {
+  guardApiRequest,
+  MAX_AI_INSIGHTS_BODY_BYTES,
+  MAX_PARSE_RECEIPT_BODY_BYTES,
+  type ServerEnvMap,
+} from './api/_lib/authGuard.js';
+import {
   handleAiInsightsRequest,
   handleParseReceiptRequest,
-  type ServerEnvMap,
 } from './api/_lib/geminiService.js';
 
 function mountLocalApiRoutes(middlewares: Connect.Server, serverEnv: ServerEnvMap): void {
   middlewares.use('/api/parse-receipt', (req, res) => {
-    void handleParseReceiptRequest(req, res, serverEnv);
+    if (!guardApiRequest(req, res, serverEnv, MAX_PARSE_RECEIPT_BODY_BYTES)) {
+      return;
+    }
+    void handleParseReceiptRequest(req, res, serverEnv, MAX_PARSE_RECEIPT_BODY_BYTES);
   });
   middlewares.use('/api/ai-insights', (req, res) => {
-    void handleAiInsightsRequest(req, res, serverEnv);
+    if (!guardApiRequest(req, res, serverEnv, MAX_AI_INSIGHTS_BODY_BYTES)) {
+      return;
+    }
+    void handleAiInsightsRequest(req, res, serverEnv, MAX_AI_INSIGHTS_BODY_BYTES);
   });
 }
 

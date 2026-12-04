@@ -12,7 +12,7 @@ interface NavItem {
 const NAV_ITEMS: readonly NavItem[] = [
   { id: 'home', label: 'Home', Icon: Home },
   { id: 'history', label: 'History', Icon: CalendarRange },
-  { id: 'pocket', label: 'Pocket', Icon: Wallet },
+  { id: 'pocket', label: 'Budget', Icon: Wallet },
   { id: 'settings', label: 'Settings', Icon: SlidersHorizontal },
 ] as const;
 

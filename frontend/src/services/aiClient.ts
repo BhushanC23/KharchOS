@@ -1,4 +1,5 @@
 import type { CategoryBreakdownItem } from '../types/finance';
+import { getApiCredentials } from './api';
 
 export interface ParsedReceiptPayload {
   imageBase64?: string;
@@ -11,6 +12,7 @@ export interface ParsedReceiptPayload {
 export interface ParsedReceiptResult {
   amount: number;
   type: 'Expense' | 'Investment';
+  direction?: 'debit' | 'credit';
   category: string;
   note: string;
   date: string;
@@ -61,13 +63,25 @@ async function postAiEndpoint<T>(url: string, payload: unknown): Promise<AiApiRe
     return { ok: false, code: 0, error: 'Device is offline. AI features require internet.' };
   }
 
+  const { apiSecret } = getApiCredentials();
+  if (!apiSecret) {
+    return {
+      ok: false,
+      code: 401,
+      error: 'API Secret required. Add it in Settings → Cloud Excel Connection to unlock AI features.',
+    };
+  }
+
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
 
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-kharchos-secret': apiSecret,
+      },
       signal: controller.signal,
       body: JSON.stringify(payload),
     });
@@ -86,10 +100,38 @@ async function postAiEndpoint<T>(url: string, payload: unknown): Promise<AiApiRe
       return { ok: true, data: parsed.data };
     }
 
+    const code = typeof parsed.code === 'number' ? parsed.code : res.status || 500;
+    const rawError = parsed.error || 'AI processing failed.';
+    const lowError = rawError.toLowerCase();
+
+    if (code === 401) {
+      return {
+        ok: false,
+        code: 401,
+        error: 'Unauthorized (401). Confirm your Settings API Secret matches the server secret.',
+      };
+    }
+
+    if (code === 503 && lowError.includes('secret')) {
+      return {
+        ok: false,
+        code: 503,
+        error: 'Server API secret is missing (503). Add it in Vercel Env Vars or frontend/.env.local.',
+      };
+    }
+
+    if (code === 503 && lowError.includes('gemini')) {
+      return {
+        ok: false,
+        code: 503,
+        error: 'Server Gemini AI key is missing (503). Add it in Vercel Env Vars or frontend/.env.local.',
+      };
+    }
+
     return {
       ok: false,
-      code: typeof parsed.code === 'number' ? parsed.code : res.status || 500,
-      error: parsed.error || 'AI processing failed.',
+      code,
+      error: rawError,
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {

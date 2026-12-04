@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
+import { MonthlyBudgetSheet } from './components/budget/MonthlyBudgetSheet';
 import { Toast } from './components/common/Toast';
 import { BottomNav } from './components/layout/BottomNav';
 import { TopBar } from './components/layout/TopBar';
@@ -51,6 +52,7 @@ function AppShell() {
       <BottomNav />
       <QuickAddSheet />
       <EditTransactionSheet />
+      <MonthlyBudgetSheet />
       <Toast />
     </div>
   );

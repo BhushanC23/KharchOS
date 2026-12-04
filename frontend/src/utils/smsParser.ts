@@ -1,3 +1,4 @@
+import { FEATURES } from '../config/appConfig';
 import type { PaymentMode, TransactionType } from '../types/finance';
 import { parseReceiptViaApi } from '../services/aiClient';
 import { detectCategoryFromNote } from './categoryDetector';
@@ -5,6 +6,7 @@ import { detectCategoryFromNote } from './categoryDetector';
 export interface ParsedSmsResult {
   amount: number | null;
   type: TransactionType;
+  direction: 'debit' | 'credit';
   category: string;
   note: string;
   date: string | null;
@@ -13,6 +15,23 @@ export interface ParsedSmsResult {
   merchant: string;
   confidence: number;
   source: 'local-sms' | 'ai-sms';
+}
+
+const CREDIT_CUE_REGEX =
+  /\b(?:credited|received\s+from|money\s+received|payment\s+received|refunded|refund|cashback|salary\s+credited)\b/i;
+const DEBIT_CUE_REGEX =
+  /\b(?:debited|paid|sent|spent|withdrawn|payment\s+successful|purchased)\b/i;
+
+function detectDirectionFromSms(text: string): 'debit' | 'credit' {
+  const hasCredit = CREDIT_CUE_REGEX.test(text);
+  const hasDebit = DEBIT_CUE_REGEX.test(text);
+  if (hasCredit && !hasDebit) {
+    return 'credit';
+  }
+  if (hasCredit && /\b(?:credited\s+(?:to|with)|refund|cashback|money\s+received)\b/i.test(text)) {
+    return 'credit';
+  }
+  return 'debit';
 }
 
 const MONTHS_SHORT_MAP: Record<string, string> = {
@@ -96,6 +115,7 @@ export function parseSmsLocally(rawText: string): ParsedSmsResult {
     return {
       amount: null,
       type: 'Expense',
+      direction: 'debit',
       category: 'Essentials & Misc',
       note: '',
       date: null,
@@ -107,10 +127,12 @@ export function parseSmsLocally(rawText: string): ParsedSmsResult {
     };
   }
 
+  const direction = detectDirectionFromSms(normalized);
+
   let amount: number | null = null;
   const amtMatch =
     /(?:Rs\.?|INR|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i.exec(normalized) ??
-    /(?:debited|paid|sent|spent)\s+(?:by|of|for|rs\.?|inr|₹)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i.exec(normalized);
+    /(?:debited|credited|received|refund(?:ed)?|paid|sent|spent)\s+(?:by|of|for|rs\.?|inr|₹)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i.exec(normalized);
 
   if (amtMatch) {
     const val = Number(amtMatch[1].replace(/,/g, ''));
@@ -133,7 +155,7 @@ export function parseSmsLocally(rawText: string): ParsedSmsResult {
 
   let merchant = '';
   const merchantMatch =
-    /(?:to\s+VPA|transfer\s+to|paid\s+to|sent\s+to|\bto\b|\bat\b|\btowards\b|Info:\s*)\s*([A-Za-z0-9@._&\-\s]{2,55})/i.exec(
+    /(?:to\s+VPA|transfer\s+to|paid\s+to|sent\s+to|received\s+from|\bto\b|\bat\b|\btowards\b|Info:\s*)\s*([A-Za-z0-9@._&\-\s]{2,55})/i.exec(
       normalized
     );
   if (merchantMatch) {
@@ -144,9 +166,16 @@ export function parseSmsLocally(rawText: string): ParsedSmsResult {
   const time = extractTimeFromSms(normalized);
   const detected = detectCategoryFromNote(`${merchant} ${normalized}`);
 
-  const type: TransactionType = detected?.type ?? 'Expense';
-  const category =
+  let type: TransactionType = detected?.type ?? 'Expense';
+  let category =
     detected?.category ?? (type === 'Investment' ? 'Investments' : 'Essentials & Misc');
+
+  if (!FEATURES.INVESTMENTS) {
+    type = 'Expense';
+    if (category === 'Investments') {
+      category = 'Essentials & Misc';
+    }
+  }
 
   const note = merchant ? `${merchant} (${paymentMode})` : category;
 
@@ -162,6 +191,7 @@ export function parseSmsLocally(rawText: string): ParsedSmsResult {
   return {
     amount,
     type,
+    direction,
     category,
     note,
     date,
@@ -198,12 +228,18 @@ export async function parseSmsWithFallback(
   });
 
   if (aiRes.ok) {
+    const type: TransactionType = !FEATURES.INVESTMENTS ? 'Expense' : aiRes.data.type;
+    const category =
+      !FEATURES.INVESTMENTS && aiRes.data.category === 'Investments'
+        ? 'Essentials & Misc'
+        : aiRes.data.category;
     return {
       ok: true,
       data: {
         amount: aiRes.data.amount,
-        type: aiRes.data.type,
-        category: aiRes.data.category,
+        type,
+        direction: aiRes.data.direction ?? local.direction,
+        category,
         note: aiRes.data.note,
         date: aiRes.data.date,
         time: aiRes.data.time,

@@ -166,55 +166,23 @@ export async function pingBackend(
     return { ok: false, code: 400, error: 'API Secret is required.' };
   }
 
-  try {
-    const endpoint = new URL(gasUrl);
-    endpoint.searchParams.set('action', 'ping');
-    endpoint.searchParams.set('token', apiSecret);
-
-    const res = await fetchWithTimeout(
-      endpoint.toString(),
-      { method: 'GET' },
-      PING_TIMEOUT_MS
-    );
-    return await parseGasJson<PingResponse>(res);
-  } catch (err) {
-    return mapNetworkError<PingResponse>(err, PING_TIMEOUT_MS);
-  }
+  return await postAction<PingResponse>('ping', {}, { gasUrl, apiSecret }, PING_TIMEOUT_MS);
 }
 
 export async function fetchDashboard(month?: string): Promise<ApiResult<DashboardResponse>> {
-  const { gasUrl, apiSecret } = getApiCredentials();
-  const urlError = validateGasUrl(gasUrl);
-  if (urlError) {
-    return { ok: false, code: 400, error: urlError };
-  }
-  if (!apiSecret) {
-    return { ok: false, code: 401, error: 'API Secret is not configured.' };
-  }
-
-  try {
-    const endpoint = new URL(gasUrl);
-    endpoint.searchParams.set('action', 'dashboard');
-    endpoint.searchParams.set('token', apiSecret);
-    if (month) {
-      endpoint.searchParams.set('month', month);
-    }
-
-    const res = await fetchWithTimeout(
-      endpoint.toString(),
-      { method: 'GET' },
-      REQUEST_TIMEOUT_MS
-    );
-    return await parseGasJson<DashboardResponse>(res);
-  } catch (err) {
-    return mapNetworkError<DashboardResponse>(err, REQUEST_TIMEOUT_MS);
-  }
+  return await postAction<DashboardResponse>(
+    'dashboard',
+    month ? { month } : {},
+    undefined,
+    REQUEST_TIMEOUT_MS
+  );
 }
 
-export async function postAction<TResponse extends { ok: true } = { ok: true }>(
+export async function postAction<TResponse extends { ok: boolean } = { ok: true }>(
   action: PostActionName,
   payload: unknown,
-  customCredentials?: Partial<ApiCredentials>
+  customCredentials?: Partial<ApiCredentials>,
+  timeoutMs = REQUEST_TIMEOUT_MS
 ): Promise<ApiResult<TResponse>> {
   const stored = getApiCredentials();
   const gasUrl = (customCredentials?.gasUrl ?? stored.gasUrl).trim();
@@ -243,10 +211,10 @@ export async function postAction<TResponse extends { ok: true } = { ok: true }>(
           payload,
         }),
       },
-      REQUEST_TIMEOUT_MS
+      timeoutMs
     );
     return await parseGasJson<TResponse>(res);
   } catch (err) {
-    return mapNetworkError<TResponse>(err, REQUEST_TIMEOUT_MS);
+    return mapNetworkError<TResponse>(err, timeoutMs);
   }
 }

@@ -5,12 +5,13 @@
  * Public functions visible in the Apps Script Editor Run menu:
  *  - setupSheets()  : Idempotent schema & formula initializer (safe on re-run)
  *  - setApiSecret() : Generates & stores API_SECRET in Script Properties
- *  - doGet(e)       : Read endpoints (ping, dashboard)
- *  - doPost(e)      : Write endpoints (add_txn, batch_sync, update_txn, delete_txn, update_budget)
+ *  - doGet(e)       : Rejects GET calls (405) so secrets never travel in URLs
+ *  - doPost(e)      : Authenticated POST router (ping, dashboard, add_txn, batch_sync,
+ *                     update_txn, delete_txn, update_budget, set_monthly_budget)
  */
 
 const IST_TIMEZONE = 'Asia/Kolkata';
-const API_VERSION = '1.0.0';
+const API_VERSION = '1.1.0';
 const SCRIPT_PROPERTY_SECRET_KEY = 'API_SECRET';
 
 const SHEET_NAMES = Object.freeze({
@@ -18,6 +19,7 @@ const SHEET_NAMES = Object.freeze({
   DAILY_BUNCH: 'Daily_Bunch',
   MONTHLY_SUMMARY: 'Monthly_Summary',
   BUDGET_CONFIG: 'Budget_Config',
+  MONTHLY_BUDGETS: 'Monthly_Budgets',
 });
 
 const TRANSACTION_HEADERS = Object.freeze([
@@ -57,6 +59,25 @@ const BUDGET_HEADERS = Object.freeze([
   'Monthly_Limit',
   'Type',
   'Active',
+]);
+
+const MONTHLY_BUDGETS_HEADERS = Object.freeze([
+  'Month_Key',
+  'Total_Amount',
+  'Spend_Limit',
+  'Savings_Target',
+  'PG_Rent_Limit',
+  'Mess_Food_Limit',
+  'Daily_Travel_Limit',
+  'Essentials_Misc_Limit',
+  'Updated_At',
+]);
+
+const MONTHLY_BUDGET_EXPENSE_KEYS = Object.freeze([
+  'PG & Rent',
+  'Mess & Food',
+  'Daily & Travel',
+  'Essentials & Misc',
 ]);
 
 const DEFAULT_BUDGET_ROWS = Object.freeze([
@@ -141,6 +162,7 @@ function setupSheets() {
 
   setupTransactionsSheet_(ss);
   setupBudgetConfigSheet_(ss);
+  setupMonthlyBudgetsSheet_(ss);
   setupDailyBunchSheet_(ss);
   setupMonthlySummarySheet_(ss);
 
@@ -150,44 +172,25 @@ function setupSheets() {
   if (!existingSecret) {
     Logger.log('Setup complete. Next step: run setApiSecret() or add API_SECRET in Project Settings -> Script Properties.');
   } else {
-    Logger.log('Setup complete. All 4 tabs verified and API_SECRET is already configured.');
+    Logger.log('Setup complete. All 5 tabs verified and API_SECRET is already configured.');
   }
 }
 
 /**
- * Handle GET requests (`action=ping`, `action=dashboard`).
+ * Reject all GET requests with HTTP 405 semantics so API_SECRET never leaks into URL query logs.
  */
-function doGet(e) {
-  try {
-    const params = (e && e.parameter) ? e.parameter : {};
-    if (!isAuthorized_(params.token)) {
-      return jsonResponse_({ ok: false, code: 401, error: 'Unauthorized' });
-    }
-
-    const action = typeof params.action === 'string' ? params.action.trim() : '';
-    if (action === 'ping') {
-      return handlePing_();
-    }
-    if (action === 'dashboard') {
-      return handleDashboard_(params.month);
-    }
-
-    return jsonResponse_({
-      ok: false,
-      code: 400,
-      error: 'Invalid or missing action. Supported GET actions: ping, dashboard.',
-    });
-  } catch (err) {
-    return jsonResponse_({
-      ok: false,
-      code: 500,
-      error: err && err.message ? err.message : 'Internal server error',
-    });
-  }
+function doGet(_e) {
+  return jsonResponse_({
+    ok: false,
+    code: 405,
+    error: 'Use POST with JSON body for all authenticated KharchOS actions.',
+  });
 }
 
 /**
- * Handle POST requests (`add_txn`, `batch_sync`, `update_txn`, `delete_txn`, `update_budget`).
+ * Handle POST requests:
+ * - Read actions (no ScriptLock): ping, dashboard
+ * - Write actions (ScriptLock): add_txn, batch_sync, update_txn, delete_txn, update_budget, set_monthly_budget
  * Accepts `Content-Type: text/plain;charset=utf-8` with JSON body `{ token, action, payload }`.
  */
 function doPost(e) {
@@ -214,6 +217,33 @@ function doPost(e) {
 
   const action = typeof body.action === 'string' ? body.action.trim() : '';
   const payload = body.payload;
+
+  // Read-only actions do not acquire LockService.
+  if (action === 'ping') {
+    try {
+      return handlePing_();
+    } catch (err) {
+      return jsonResponse_({
+        ok: false,
+        code: 500,
+        error: err && err.message ? err.message : 'Internal server error',
+      });
+    }
+  }
+
+  if (action === 'dashboard') {
+    try {
+      const requestedMonth =
+        isPlainObject_(payload) && payload.month !== undefined ? payload.month : body.month;
+      return handleDashboard_(requestedMonth);
+    } catch (err) {
+      return jsonResponse_({
+        ok: false,
+        code: 500,
+        error: err && err.message ? err.message : 'Internal server error',
+      });
+    }
+  }
 
   const lock = LockService.getScriptLock();
   let lockAcquired = false;
@@ -245,11 +275,15 @@ function doPost(e) {
       case 'update_budget':
         result = handleUpdateBudget_(payload);
         break;
+      case 'set_monthly_budget':
+        result = handleSetMonthlyBudget_(payload);
+        break;
       default:
         return jsonResponse_({
           ok: false,
           code: 400,
-          error: 'Unknown action. Supported POST actions: add_txn, batch_sync, update_txn, delete_txn, update_budget.',
+          error:
+            'Unknown action. Supported POST actions: ping, dashboard, add_txn, batch_sync, update_txn, delete_txn, update_budget, set_monthly_budget.',
         });
     }
 
@@ -322,6 +356,17 @@ function setupBudgetConfigSheet_(ss) {
     const seedRows = DEFAULT_BUDGET_ROWS.map((row) => row.slice());
     sheet.getRange(2, 1, seedRows.length, BUDGET_HEADERS.length).setValues(seedRows);
   }
+}
+
+function setupMonthlyBudgetsSheet_(ss) {
+  const sheet = getOrCreateSheet_(ss, SHEET_NAMES.MONTHLY_BUDGETS);
+  styleHeaderRow_(sheet, MONTHLY_BUDGETS_HEADERS);
+
+  const dataRowCount = Math.max(sheet.getMaxRows() - 1, 1);
+  sheet.getRange(2, 1, dataRowCount, 1).setNumberFormat('@'); // Month_Key
+  sheet.getRange(2, 2, dataRowCount, 7).setNumberFormat('₹#,##0'); // Numeric limits
+  sheet.getRange(2, 9, dataRowCount, 1).setNumberFormat('@'); // Updated_At
+  return sheet;
 }
 
 function setupDailyBunchSheet_(ss) {
@@ -413,7 +458,7 @@ function isPlainObject_(val) {
 }
 
 /* ============================================================================
- * Read Handlers (doGet)
+ * Read Handlers (POST action="ping" | "dashboard", no ScriptLock)
  * ============================================================================ */
 
 function handlePing_() {
@@ -431,6 +476,7 @@ function handleDashboard_(requestedMonth) {
   const ss = getRequiredSpreadsheet_();
   const txnSheet = getRequiredSheet_(ss, SHEET_NAMES.TRANSACTIONS);
   const budgetSheet = getRequiredSheet_(ss, SHEET_NAMES.BUDGET_CONFIG);
+  const monthlyBudgetsSheet = ss.getSheetByName(SHEET_NAMES.MONTHLY_BUDGETS);
 
   const now = new Date();
   const todayIST = Utilities.formatDate(now, IST_TIMEZONE, 'yyyy-MM-dd');
@@ -450,6 +496,16 @@ function handleDashboard_(requestedMonth) {
   }
 
   const budgetData = readBudgetConfig_(budgetSheet);
+  const monthBudgetRecord = readMonthlyBudgetForMonth_(monthlyBudgetsSheet, month);
+  const budgetConfigured = monthBudgetRecord.is_configured;
+  const monthTotalAmount = budgetConfigured ? monthBudgetRecord.total_amount : 0;
+  const monthSpendLimit = budgetConfigured ? monthBudgetRecord.spend_limit : 0;
+  const monthSavingsTarget = budgetConfigured ? monthBudgetRecord.savings_target : 0;
+  const effectiveCategories = buildMonthlyCategoryConfigs_(
+    budgetData.categories,
+    monthBudgetRecord
+  );
+
   const allTxns = readAllTransactions_(txnSheet);
 
   // Build 7-day rolling window in IST across month boundaries.
@@ -537,21 +593,27 @@ function handleDashboard_(requestedMonth) {
   const last7Days = last7DateList.map((d) => last7Map[d]);
 
   const daysRemainingInMonth = computeDaysRemainingInMonth_(month, todayIST);
-  const remainingBalance = roundMoney_(budgetData.monthlySalary - totalSpent - totalInvested);
-  const spendableLeft = budgetData.monthlySalary - budgetData.savingsTarget - totalSpent;
-  const safeToSpendToday = daysRemainingInMonth > 0
-    ? Math.max(0, Math.floor(spendableLeft / daysRemainingInMonth))
-    : 0;
+  const remainingBalance = budgetConfigured ? roundMoney_(monthTotalAmount - totalSpent) : 0;
+  const spendableLeft = budgetConfigured ? roundMoney_(monthSpendLimit - totalSpent) : 0;
+  const safeToSpendToday =
+    budgetConfigured && daysRemainingInMonth > 0
+      ? Math.max(0, Math.floor(spendableLeft / daysRemainingInMonth))
+      : 0;
 
-  const categoryBreakdown = buildCategoryBreakdown_(budgetData.categories, categorySpentMap);
+  const categoryBreakdown = buildCategoryBreakdown_(effectiveCategories, categorySpentMap);
 
   return jsonResponse_({
     ok: true,
     month: month,
+    budgetConfigured: budgetConfigured,
+    monthlyBudget: monthBudgetRecord,
     budget: {
-      monthlySalary: budgetData.monthlySalary,
-      savingsTarget: budgetData.savingsTarget,
-      categories: budgetData.categories,
+      budgetConfigured: budgetConfigured,
+      totalAmount: monthTotalAmount,
+      spendLimit: monthSpendLimit,
+      monthlySalary: monthTotalAmount,
+      savingsTarget: monthSavingsTarget,
+      categories: effectiveCategories,
     },
     summary: {
       totalSpent: totalSpent,
@@ -896,6 +958,137 @@ function handleUpdateBudget_(payload) {
       monthlySalary: updatedBudget.monthlySalary,
       savingsTarget: updatedBudget.savingsTarget,
       categories: updatedBudget.categories,
+    },
+  };
+}
+
+function handleSetMonthlyBudget_(payload) {
+  if (!isPlainObject_(payload)) {
+    return { ok: false, code: 400, error: 'payload must be a JSON object' };
+  }
+
+  if (typeof payload.month_key !== 'string' || !MONTH_REGEX.test(payload.month_key.trim())) {
+    return { ok: false, code: 400, error: 'Invalid month_key format. Expected YYYY-MM.' };
+  }
+  const monthKey = payload.month_key.trim();
+
+  if (typeof payload.is_configured !== 'boolean') {
+    return { ok: false, code: 400, error: 'is_configured must be a boolean' };
+  }
+
+  const ss = getRequiredSpreadsheet_();
+  let monthlySheet = ss.getSheetByName(SHEET_NAMES.MONTHLY_BUDGETS);
+  if (!monthlySheet) {
+    monthlySheet = setupMonthlyBudgetsSheet_(ss);
+  }
+
+  const existingRowNumber = findMonthlyBudgetRowNumber_(monthlySheet, monthKey);
+
+  // Reset / clear matching Month_Key row without touching Transactions.
+  if (payload.is_configured === false) {
+    if (existingRowNumber !== -1) {
+      if (monthlySheet.getMaxRows() <= 2) {
+        monthlySheet.insertRowAfter(monthlySheet.getMaxRows());
+      }
+      monthlySheet.deleteRow(existingRowNumber);
+    }
+    return {
+      ok: true,
+      month_key: monthKey,
+      budgetConfigured: false,
+      budget: createEmptyMonthlyBudget_(monthKey),
+    };
+  }
+
+  const totalCheck = validateBudgetNumber_(payload.total_amount, 'total_amount');
+  if (!totalCheck.ok) {
+    return { ok: false, code: 400, error: totalCheck.error };
+  }
+  if (totalCheck.value <= 0) {
+    return { ok: false, code: 400, error: 'total_amount must be > 0 when is_configured is true' };
+  }
+
+  const spendCheck = validateBudgetNumber_(payload.spend_limit, 'spend_limit');
+  if (!spendCheck.ok) {
+    return { ok: false, code: 400, error: spendCheck.error };
+  }
+  if (spendCheck.value > totalCheck.value) {
+    return { ok: false, code: 400, error: 'spend_limit cannot exceed total_amount' };
+  }
+
+  let savingsTarget = roundMoney_(totalCheck.value - spendCheck.value);
+  if (payload.savings_target !== undefined) {
+    const savingsCheck = validateBudgetNumber_(payload.savings_target, 'savings_target');
+    if (!savingsCheck.ok) {
+      return { ok: false, code: 400, error: savingsCheck.error };
+    }
+    if (savingsCheck.value > totalCheck.value) {
+      return { ok: false, code: 400, error: 'savings_target cannot exceed total_amount' };
+    }
+    savingsTarget = savingsCheck.value;
+  }
+
+  const rawCategories = payload.categories;
+  if (rawCategories !== undefined && !isPlainObject_(rawCategories)) {
+    return { ok: false, code: 400, error: 'categories must be an object when provided' };
+  }
+
+  const cleanCategories = {};
+  for (let i = 0; i < MONTHLY_BUDGET_EXPENSE_KEYS.length; i++) {
+    const catKey = MONTHLY_BUDGET_EXPENSE_KEYS[i];
+    const rawCatVal =
+      rawCategories && Object.prototype.hasOwnProperty.call(rawCategories, catKey)
+        ? rawCategories[catKey]
+        : 0;
+    const catCheck = validateBudgetNumber_(rawCatVal, 'categories["' + catKey + '"]');
+    if (!catCheck.ok) {
+      return { ok: false, code: 400, error: catCheck.error };
+    }
+    cleanCategories[catKey] = catCheck.value;
+  }
+
+  const updatedAtIST = Utilities.formatDate(
+    new Date(),
+    IST_TIMEZONE,
+    "yyyy-MM-dd'T'HH:mm:ssXXX"
+  );
+
+  const rowValues = [
+    monthKey,
+    totalCheck.value,
+    spendCheck.value,
+    savingsTarget,
+    cleanCategories['PG & Rent'],
+    cleanCategories['Mess & Food'],
+    cleanCategories['Daily & Travel'],
+    cleanCategories['Essentials & Misc'],
+    updatedAtIST,
+  ];
+
+  const targetRow =
+    existingRowNumber !== -1
+      ? existingRowNumber
+      : Math.max(monthlySheet.getLastRow() + 1, 2);
+
+  monthlySheet
+    .getRange(targetRow, 1, 1, MONTHLY_BUDGETS_HEADERS.length)
+    .setValues([rowValues]);
+  monthlySheet.getRange(targetRow, 1, 1, 1).setNumberFormat('@');
+  monthlySheet.getRange(targetRow, 2, 1, 7).setNumberFormat('₹#,##0');
+  monthlySheet.getRange(targetRow, 9, 1, 1).setNumberFormat('@');
+
+  return {
+    ok: true,
+    month_key: monthKey,
+    budgetConfigured: true,
+    budget: {
+      month_key: monthKey,
+      is_configured: true,
+      total_amount: totalCheck.value,
+      spend_limit: spendCheck.value,
+      savings_target: savingsTarget,
+      categories: cleanCategories,
+      updated_at: updatedAtIST,
     },
   };
 }
@@ -1346,6 +1539,138 @@ function getAllowedCategories_(budgetSheet) {
     }
   }
   return allowed;
+}
+
+function validateBudgetNumber_(raw, fieldName) {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || raw > MAX_AMOUNT) {
+    return {
+      ok: false,
+      error: fieldName + ' must be a finite number between 0 and ' + MAX_AMOUNT,
+    };
+  }
+  return { ok: true, value: roundMoney_(raw) };
+}
+
+function createEmptyMonthlyBudget_(monthKey) {
+  const categories = {};
+  for (let i = 0; i < MONTHLY_BUDGET_EXPENSE_KEYS.length; i++) {
+    categories[MONTHLY_BUDGET_EXPENSE_KEYS[i]] = 0;
+  }
+  return {
+    month_key: monthKey,
+    is_configured: false,
+    total_amount: 0,
+    spend_limit: 0,
+    savings_target: 0,
+    categories: categories,
+    updated_at: '',
+  };
+}
+
+function findMonthlyBudgetRowNumber_(monthlySheet, monthKey) {
+  const lastRow = monthlySheet.getLastRow();
+  if (lastRow < 2) {
+    return -1;
+  }
+  const values = monthlySheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (let i = 0; i < values.length; i++) {
+    const rowMonth = formatCellMonthKey_(values[i][0], '');
+    if (rowMonth === monthKey) {
+      return i + 2;
+    }
+  }
+  return -1;
+}
+
+function readMonthlyBudgetForMonth_(monthlySheet, monthKey) {
+  if (!monthlySheet) {
+    return createEmptyMonthlyBudget_(monthKey);
+  }
+  const lastRow = monthlySheet.getLastRow();
+  if (lastRow < 2) {
+    return createEmptyMonthlyBudget_(monthKey);
+  }
+  const rows = monthlySheet
+    .getRange(2, 1, lastRow - 1, MONTHLY_BUDGETS_HEADERS.length)
+    .getValues();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const rowMonth = formatCellMonthKey_(row[0], '');
+    if (rowMonth !== monthKey) {
+      continue;
+    }
+    const totalNum = Number(row[1]);
+    if (!Number.isFinite(totalNum) || totalNum <= 0) {
+      return createEmptyMonthlyBudget_(monthKey);
+    }
+    const totalAmount = roundMoney_(totalNum);
+    const rawSpend = Number(row[2]);
+    const spendLimit =
+      Number.isFinite(rawSpend) && rawSpend >= 0
+        ? Math.min(totalAmount, roundMoney_(rawSpend))
+        : 0;
+    const rawSavings = Number(row[3]);
+    const savingsTarget =
+      Number.isFinite(rawSavings) && rawSavings >= 0
+        ? roundMoney_(rawSavings)
+        : roundMoney_(Math.max(0, totalAmount - spendLimit));
+
+    const toNonNeg = (val) => {
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 ? roundMoney_(n) : 0;
+    };
+
+    return {
+      month_key: monthKey,
+      is_configured: true,
+      total_amount: totalAmount,
+      spend_limit: spendLimit,
+      savings_target: savingsTarget,
+      categories: {
+        'PG & Rent': toNonNeg(row[4]),
+        'Mess & Food': toNonNeg(row[5]),
+        'Daily & Travel': toNonNeg(row[6]),
+        'Essentials & Misc': toNonNeg(row[7]),
+      },
+      updated_at: formatCellTimestamp_(row[8]),
+    };
+  }
+  return createEmptyMonthlyBudget_(monthKey);
+}
+
+function buildMonthlyCategoryConfigs_(baseBudgetCategories, monthBudgetRecord) {
+  const configuredCats = monthBudgetRecord.is_configured ? monthBudgetRecord.categories : {};
+  const result = [];
+  const seen = new Set();
+
+  for (let i = 0; i < MONTHLY_BUDGET_EXPENSE_KEYS.length; i++) {
+    const key = MONTHLY_BUDGET_EXPENSE_KEYS[i];
+    seen.add(key);
+    result.push({
+      key: key,
+      monthlyLimit:
+        monthBudgetRecord.is_configured && Object.prototype.hasOwnProperty.call(configuredCats, key)
+          ? roundMoney_(configuredCats[key] || 0)
+          : 0,
+      type: 'Expense',
+      active: true,
+    });
+  }
+
+  for (let i = 0; i < baseBudgetCategories.length; i++) {
+    const cat = baseBudgetCategories[i];
+    if (seen.has(cat.key)) {
+      continue;
+    }
+    result.push({
+      key: cat.key,
+      monthlyLimit: 0,
+      type: cat.type,
+      active: cat.active,
+    });
+  }
+
+  return result;
 }
 
 function buildCategoryBreakdown_(budgetCategories, spentMap) {

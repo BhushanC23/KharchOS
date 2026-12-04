@@ -1,3 +1,4 @@
+import { FEATURES } from '../config/appConfig';
 import type { PaymentMode, TransactionType } from '../types/finance';
 import { detectCategoryFromNote } from './categoryDetector';
 
@@ -238,9 +239,16 @@ export function parseVoiceTranscript(transcript: string): ParsedVoiceResult {
     t === 'sip' || t === 'invest' || t === 'invested' || t === 'investment' || t === 'mutual'
   );
 
-  const type: TransactionType = detected?.type ?? (hasInvestCue ? 'Investment' : 'Expense');
-  const category =
+  let type: TransactionType = detected?.type ?? (hasInvestCue ? 'Investment' : 'Expense');
+  let category =
     detected?.category ?? (type === 'Investment' ? 'Investments' : 'Essentials & Misc');
+
+  if (!FEATURES.INVESTMENTS) {
+    type = 'Expense';
+    if (category === 'Investments') {
+      category = 'Essentials & Misc';
+    }
+  }
 
   return {
     amount,

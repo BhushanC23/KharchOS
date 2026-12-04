@@ -1,17 +1,15 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion, type PanInfo } from 'framer-motion';
 import { Trash2, X } from 'lucide-react';
-import { CURRENCY_SYMBOL } from '../../config/appConfig';
+import { CURRENCY_SYMBOL, FEATURES } from '../../config/appConfig';
 import { useFinance } from '../../context/contextStore';
 import type {
   LocalTransaction,
   PaymentMode,
-  SplitStatus,
   TransactionType,
 } from '../../types/finance';
 import { getCategoryVisual } from '../../utils/categoryMeta';
 import { haptics } from '../../utils/haptics';
-import { SplitBillSection } from './SplitBillSection';
 
 const MAX_AMOUNT = 10_000_000;
 const PAYMENT_MODES: readonly PaymentMode[] = ['UPI', 'Cash', 'Card'] as const;
@@ -68,28 +66,21 @@ function EditTransactionSheetInner({ txn, onClose }: EditSheetInnerProps) {
     return base;
   }, [budget.categories, txn.type, txn.category]);
 
-  const [txnType, setTxnType] = useState<TransactionType>(txn.type);
+  const [txnType, setTxnType] = useState<TransactionType>(() =>
+    FEATURES.INVESTMENTS ? txn.type : 'Expense'
+  );
   const [amountInput, setAmountInput] = useState<string>(String(txn.amount));
-  const [category, setCategory] = useState<string>(txn.category);
+  const [category, setCategory] = useState<string>(() =>
+    !FEATURES.INVESTMENTS && txn.category === 'Investments'
+      ? 'Essentials & Misc'
+      : txn.category
+  );
   const [note, setNote] = useState<string>(txn.note);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>(() =>
     normalizePaymentMode(txn.payment_mode)
   );
   const [dateInput, setDateInput] = useState<string>(txn.date);
   const [timeInput, setTimeInput] = useState<string>(txn.time.slice(0, 5));
-  const [splitEnabled, setSplitEnabled] = useState<boolean>(
-    () =>
-      txn.type === 'Expense' &&
-      typeof txn.split_total === 'number' &&
-      txn.split_total > txn.amount
-  );
-  const [splitTotalStr, setSplitTotalStr] = useState<string>(() =>
-    txn.split_total && txn.split_total > txn.amount ? String(txn.split_total) : ''
-  );
-  const [splitWith, setSplitWith] = useState<string>(() => txn.split_with ?? '');
-  const [splitStatus, setSplitStatus] = useState<'Pending' | 'Settled'>(() =>
-    txn.split_status === 'Settled' ? 'Settled' : 'Pending'
-  );
   const [confirmDelete, setConfirmDelete] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -97,12 +88,9 @@ function EditTransactionSheetInner({ txn, onClose }: EditSheetInnerProps) {
     txnType === 'Investment' ? investmentCategories : expenseCategories;
 
   const handleTypeSwitch = (nextType: TransactionType) => {
-    if (nextType === txnType) return;
+    if (!FEATURES.INVESTMENTS || nextType === txnType) return;
     haptics.light();
     setTxnType(nextType);
-    if (nextType === 'Investment') {
-      setSplitEnabled(false);
-    }
     const pool = nextType === 'Investment' ? investmentCategories : expenseCategories;
     if (!pool.includes(category)) {
       setCategory(pool[0] ?? (nextType === 'Investment' ? 'Investments' : 'Mess & Food'));
@@ -138,34 +126,15 @@ function EditTransactionSheetInner({ txn, onClose }: EditSheetInnerProps) {
         ? txn.time
         : `${timeInput}:00`;
 
-    let nextSplitTotal: number | null = null;
-    let nextSplitWith = '';
-    let nextSplitStatus: SplitStatus = '';
-
-    if (txnType === 'Expense' && splitEnabled && splitTotalStr.trim() !== '') {
-      const parsedTotal = Number(splitTotalStr);
-      if (!Number.isFinite(parsedTotal) || parsedTotal <= parsedAmount || parsedTotal > MAX_AMOUNT) {
-        haptics.error();
-        setErrorMsg('Total Paid must be greater than your personal share.');
-        return;
-      }
-      nextSplitTotal = parsedTotal;
-      nextSplitWith = splitWith.trim().slice(0, 100);
-      nextSplitStatus = splitStatus;
-    }
-
     updateTransaction({
       txn_id: txn.txn_id,
-      type: txnType,
+      type: FEATURES.INVESTMENTS ? txnType : 'Expense',
       amount: parsedAmount,
       category,
       note,
       payment_mode: paymentMode,
       date: dateInput,
       time: nextTime,
-      split_total: nextSplitTotal,
-      split_with: nextSplitWith,
-      split_status: nextSplitStatus,
     });
   };
 
@@ -233,25 +202,27 @@ function EditTransactionSheetInner({ txn, onClose }: EditSheetInnerProps) {
         <form onSubmit={handleSave} className="space-y-3.5">
           {/* Type & Payment Mode Row */}
           <div className="flex items-center justify-between gap-2">
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-surface-elevated border border-subtle flex-1">
-              {(['Expense', 'Investment'] as const).map((typeOption) => {
-                const active = txnType === typeOption;
-                return (
-                  <button
-                    key={typeOption}
-                    type="button"
-                    onClick={() => handleTypeSwitch(typeOption)}
-                    className={`py-1.5 px-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                      active ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    {typeOption}
-                  </button>
-                );
-              })}
-            </div>
+            {FEATURES.INVESTMENTS && (
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-surface-elevated border border-subtle flex-1">
+                {(['Expense', 'Investment'] as const).map((typeOption) => {
+                  const active = txnType === typeOption;
+                  return (
+                    <button
+                      key={typeOption}
+                      type="button"
+                      onClick={() => handleTypeSwitch(typeOption)}
+                      className={`py-1.5 px-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                        active ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {typeOption}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-            <div className="flex items-center p-1 rounded-2xl bg-surface-elevated border border-subtle shrink-0">
+            <div className={`flex items-center p-1 rounded-2xl bg-surface-elevated border border-subtle shrink-0 ${FEATURES.INVESTMENTS ? '' : 'w-full justify-between'}`}>
               {PAYMENT_MODES.map((mode) => {
                 const active = paymentMode === mode;
                 return (
@@ -263,6 +234,8 @@ function EditTransactionSheetInner({ txn, onClose }: EditSheetInnerProps) {
                       setPaymentMode(mode);
                     }}
                     className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                      FEATURES.INVESTMENTS ? '' : 'flex-1'
+                    } ${
                       active ? 'bg-contrast text-contrast-ink' : 'text-ink-muted hover:text-ink'
                     }`}
                   >
@@ -340,30 +313,6 @@ function EditTransactionSheetInner({ txn, onClose }: EditSheetInnerProps) {
               className="w-full h-10 px-3.5 rounded-2xl bg-surface-elevated border border-subtle text-xs text-ink placeholder:text-ink-muted/60 focus:outline-none focus:border-accent"
             />
           </div>
-
-          {txnType === 'Expense' && (
-            <SplitBillSection
-              enabled={splitEnabled}
-              onToggle={(nextEnabled) => {
-                setSplitEnabled(nextEnabled);
-                if (nextEnabled && !splitTotalStr) {
-                  const cur = Number(amountInput);
-                  if (Number.isFinite(cur) && cur > 0) {
-                    setSplitTotalStr(String(cur));
-                  }
-                }
-              }}
-              totalPaidStr={splitTotalStr}
-              onTotalPaidChange={setSplitTotalStr}
-              myShareAmount={Number(amountInput) || 0}
-              onMyShareChange={(share) => setAmountInput(share > 0 ? String(share) : '')}
-              splitWith={splitWith}
-              onSplitWithChange={setSplitWith}
-              splitStatus={splitStatus}
-              onSplitStatusChange={setSplitStatus}
-              showStatusToggle
-            />
-          )}
 
           {/* Date & Time */}
           <div className="grid grid-cols-2 gap-2.5">

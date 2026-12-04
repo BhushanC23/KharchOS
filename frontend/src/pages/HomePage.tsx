@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowRight, Flame, Layers, Plus, TrendingUp } from 'lucide-react';
+import { ArrowRight, Flame, Layers, Plus, SlidersHorizontal } from 'lucide-react';
 import { AnimatedAmount } from '../components/common/AnimatedAmount';
 import { Amount } from '../components/common/Amount';
 import { TransactionRow } from '../components/transactions/TransactionRow';
+import { FEATURES } from '../config/appConfig';
 import { useApp, useFinance } from '../context/contextStore';
 import { getCategoryVisual } from '../utils/categoryMeta';
 import { haptics } from '../utils/haptics';
-import { formatISTShortDate } from '../utils/istDate';
+import { formatISTShortDate, formatMonthYearLabel } from '../utils/istDate';
 
 export function HomePage() {
   const { isCloudConfigured, jumpToHistoryWithCategory } = useApp();
-  const { metrics, budget, openQuickAdd, openEditTransaction } = useFinance();
+  const { currentMonth, metrics, budget, openQuickAdd, openEditTransaction, openBudgetSheet } =
+    useFinance();
   const [selectedDayDate, setSelectedDayDate] = useState<string | null>(null);
 
   const { summary, categoryBreakdown, last7Days, dailyBunches, todayIST } = metrics;
@@ -31,54 +33,119 @@ export function HomePage() {
   return (
     <div className="space-y-4">
       {/* 1. Electric Mint Hero Card */}
-      <section className="rounded-3xl bg-accent text-accent-ink p-5 relative overflow-hidden">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold uppercase tracking-wider opacity-85">
-            Remaining this month
-          </span>
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/12 text-[11px] font-bold">
-            <span>Spent</span>
-            <Amount value={summary.totalSpent} />
-            <span className="opacity-70">/</span>
-            <Amount value={budget.monthlySalary} />
-          </span>
-        </div>
+      {!metrics.budgetConfigured ? (
+        <section className="rounded-3xl bg-accent text-accent-ink p-5 relative overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider opacity-85">
+              Spent this month
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-black/12 text-[11px] font-bold font-mono-nums">
+              {formatMonthYearLabel(currentMonth)}
+            </span>
+          </div>
 
-        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
-          <AnimatedAmount
-            value={summary.remainingBalance}
-            className="text-[36px] leading-none font-extrabold tracking-tight"
-          />
+          <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
+            <AnimatedAmount
+              value={summary.totalSpent}
+              className="text-[36px] leading-none font-extrabold tracking-tight"
+            />
+            <span className="px-2.5 py-1 rounded-full bg-black/12 text-[11px] font-bold">
+              No monthly budget set
+            </span>
+          </div>
 
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/12 text-[11px] font-bold">
-            <TrendingUp className="w-3 h-3" />
-            <span>Invested</span>
-            <Amount value={summary.totalInvested} />
-          </span>
-        </div>
+          <div className="mt-5 flex items-center gap-2">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.97 }}
+              onClick={() => openBudgetSheet(currentMonth)}
+              className="flex-1 py-3 px-4 rounded-2xl bg-white text-[#09090B] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4" strokeWidth={2.4} />
+              <span>Set Budget for {formatMonthYearLabel(currentMonth)}</span>
+            </motion.button>
 
-        <div className="mt-5 flex items-center gap-2">
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.97 }}
-            onClick={() => openQuickAdd('Expense')}
-            className="flex-1 py-3 px-4 rounded-2xl bg-white text-[#09090B] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <Plus className="w-4 h-4" strokeWidth={2.6} />
-            <span>Quick Add Expense</span>
-          </motion.button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.95 }}
+              onClick={() => openQuickAdd('Expense')}
+              className="py-3 px-3.5 rounded-2xl bg-black/14 hover:bg-black/20 text-accent-ink font-bold text-xs flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+              <span>Add Expense</span>
+            </motion.button>
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-3xl bg-accent text-accent-ink p-5 relative overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider opacity-85">
+              Remaining this month
+            </span>
 
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.95 }}
-            onClick={() => openQuickAdd('Investment')}
-            className="py-3 px-3.5 rounded-2xl bg-black/14 hover:bg-black/20 text-accent-ink font-bold text-xs flex items-center justify-center gap-1 shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-            <span>Invest</span>
-          </motion.button>
-        </div>
-      </section>
+            <button
+              type="button"
+              onClick={() => openBudgetSheet(currentMonth)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/14 hover:bg-black/22 text-[11px] font-bold transition-colors cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>Reset / Edit</span>
+            </button>
+          </div>
+
+          <div className="mt-3">
+            <AnimatedAmount
+              value={summary.remainingBalance}
+              className="text-[36px] leading-none font-extrabold tracking-tight"
+            />
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/12 text-[11px] font-bold">
+              <span>Spent</span>
+              <Amount value={summary.totalSpent} />
+              <span className="opacity-70">/</span>
+              <Amount value={budget.spendLimit ?? budget.monthlySalary} />
+            </span>
+
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/12 text-[11px] font-bold">
+              <span>Save Goal</span>
+              <Amount value={budget.savingsTarget} />
+            </span>
+
+            {FEATURES.INVESTMENTS && summary.totalInvested > 0 && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/12 text-[11px] font-bold">
+                <span>Invested</span>
+                <Amount value={summary.totalInvested} />
+              </span>
+            )}
+          </div>
+
+          <div className="mt-5 flex items-center gap-2">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.97 }}
+              onClick={() => openQuickAdd('Expense')}
+              className="flex-1 py-3 px-4 rounded-2xl bg-white text-[#09090B] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.6} />
+              <span>Quick Add Expense</span>
+            </motion.button>
+
+            {FEATURES.INVESTMENTS && (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                onClick={() => openQuickAdd('Investment')}
+                className="py-3 px-3.5 rounded-2xl bg-black/14 hover:bg-black/20 text-accent-ink font-bold text-xs flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                <span>Invest</span>
+              </motion.button>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* 2. Middle 2-Card Bento Row */}
       <div className="grid grid-cols-2 gap-3">
@@ -96,17 +163,27 @@ export function HomePage() {
             />
           </div>
 
-          <div
-            className={`inline-flex items-center gap-1 self-start px-2.5 py-1 rounded-full text-[11px] font-bold ${
-              isTodayOverSafe
-                ? 'bg-danger/20 text-danger'
-                : 'bg-accent/18 text-accent'
-            }`}
-          >
-            <span>Safe:</span>
-            <Amount value={summary.safeToSpendToday} />
-            <span>/day</span>
-          </div>
+          {metrics.budgetConfigured ? (
+            <div
+              className={`inline-flex items-center gap-1 self-start px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                isTodayOverSafe
+                  ? 'bg-danger/20 text-danger'
+                  : 'bg-accent/18 text-accent'
+              }`}
+            >
+              <span>Safe:</span>
+              <Amount value={summary.safeToSpendToday} />
+              <span>/day</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openBudgetSheet(currentMonth)}
+              className="inline-flex items-center gap-1 self-start px-2.5 py-1 rounded-full bg-white/15 text-[11px] font-bold hover:opacity-90 cursor-pointer"
+            >
+              <span>Set budget →</span>
+            </button>
+          )}
         </section>
 
         {/* Right Interactive Weekly Activity 7-Bar Card */}

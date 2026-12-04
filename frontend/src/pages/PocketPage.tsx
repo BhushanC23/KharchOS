@@ -1,24 +1,12 @@
-import { useCallback, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import {
-  Check,
-  Pencil,
-  PiggyBank,
-  Plus,
-  RefreshCw,
-  Sparkles,
-  TrendingUp,
-  Users,
-  X,
-} from 'lucide-react';
+import { Plus, RefreshCw, SlidersHorizontal, Sparkles, Wallet } from 'lucide-react';
 import { AnimatedAmount } from '../components/common/AnimatedAmount';
 import { Amount } from '../components/common/Amount';
-import { TransactionRow } from '../components/transactions/TransactionRow';
-import { CURRENCY_SYMBOL, STORAGE_KEYS } from '../config/appConfig';
-import { useApp, useFinance } from '../context/contextStore';
+import { FEATURES, STORAGE_KEYS } from '../config/appConfig';
+import { useFinance } from '../context/contextStore';
 import { fetchAiInsightsViaApi, type AiInsightsResult } from '../services/aiClient';
-import type { BudgetUpdateEntry } from '../types/finance';
-import { buildAggregatedInsightsStats, roundMoney } from '../utils/financeCalc';
+import { buildAggregatedInsightsStats } from '../utils/financeCalc';
 import { haptics } from '../utils/haptics';
 import {
   formatMonthYearLabel,
@@ -31,6 +19,23 @@ interface CachedAiMonthEntry {
   cacheKey: string;
   cachedAt: number;
   result: AiInsightsResult;
+}
+
+const SLICE_COLORS: Record<string, string> = {
+  'PG & Rent': '#38BDF8',
+  'Mess & Food': '#F59E0B',
+  'Daily & Travel': '#A78BFA',
+  'Essentials & Misc': '#FB7185',
+};
+const FALLBACK_SLICE_COLOR = '#94A3B8';
+
+interface DonutSlice {
+  key: string;
+  amount: number;
+  percent: number;
+  color: string;
+  dashArray: string;
+  dashOffset: number;
 }
 
 function readAiCacheEntry(monthKey: string, expectedCacheKey: string): CachedAiMonthEntry | null {
@@ -60,62 +65,25 @@ function writeAiCacheEntry(monthKey: string, entry: CachedAiMonthEntry): void {
   }
 }
 
-const MAX_BUDGET_LIMIT = 10_000_000;
-
-const SLICE_COLORS: Record<string, string> = {
-  Investments: '#2CE584',
-  'PG & Rent': '#38BDF8',
-  'Mess & Food': '#F59E0B',
-  'Daily & Travel': '#A78BFA',
-  'Essentials & Misc': '#FB7185',
-};
-const FALLBACK_SLICE_COLOR = '#94A3B8';
-
-interface DonutSlice {
-  key: string;
-  amount: number;
-  percent: number;
-  color: string;
-  dashArray: string;
-  dashOffset: number;
-}
-
 export function PocketPage() {
-  const { isCloudConfigured } = useApp();
   const {
     selectedMonth,
     selectedMetrics,
-    metrics,
-    transactions: allTransactions,
-    budget,
+    selectedBudget,
     openQuickAdd,
-    openEditTransaction,
-    settleSplitTransaction,
-    updateBudget,
+    openBudgetSheet,
   } = useFinance();
 
   const [selectedSliceKey, setSelectedSliceKey] = useState<string | null>(null);
-  const [editingLimits, setEditingLimits] = useState(false);
-  const [draftLimits, setDraftLimits] = useState<Record<string, string>>({});
-  const [budgetError, setBudgetError] = useState<string | null>(null);
 
-  const { summary, categoryBreakdown, transactions } = selectedMetrics;
+  const { summary, categoryBreakdown, transactions, budgetConfigured } = selectedMetrics;
+  const totalBudgetAmount = budgetConfigured
+    ? (selectedBudget.totalAmount ?? selectedBudget.monthlySalary)
+    : 0;
+  const spendTarget = budgetConfigured ? (selectedBudget.spendLimit ?? 0) : 0;
+  const savingsTarget = budgetConfigured ? selectedBudget.savingsTarget : 0;
 
-  const pendingSplitTxns = useMemo(
-    () =>
-      allTransactions
-        .filter(
-          (t) =>
-            t.type === 'Expense' &&
-            typeof t.split_total === 'number' &&
-            t.split_total > t.amount &&
-            t.split_status !== 'Settled'
-        )
-        .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time)),
-    [allTransactions]
-  );
-
-  const insightsCacheKey = `${selectedMonth}:${transactions.length}:${summary.totalSpent}:${summary.totalInvested}`;
+  const insightsCacheKey = `${selectedMonth}:${transactions.length}:${summary.totalSpent}:${totalBudgetAmount}`;
   const [aiLiveResult, setAiLiveResult] = useState<{
     cacheKey: string;
     entry: CachedAiMonthEntry;
@@ -151,7 +119,7 @@ export function PocketPage() {
       setAiLoading(true);
       setAiErrorState(null);
       try {
-        const statsPayload = buildAggregatedInsightsStats(selectedMetrics, budget);
+        const statsPayload = buildAggregatedInsightsStats(selectedMetrics, selectedBudget);
         const res = await fetchAiInsightsViaApi(statsPayload);
         if (!res.ok) {
           setAiErrorState({ cacheKey: insightsCacheKey, message: res.error });
@@ -170,21 +138,8 @@ export function PocketPage() {
         setAiLoading(false);
       }
     },
-    [selectedMonth, insightsCacheKey, selectedMetrics, budget]
+    [selectedMonth, insightsCacheKey, selectedMetrics, selectedBudget]
   );
-
-  const investmentTxns = useMemo(
-    () => transactions.filter((t) => t.type === 'Investment'),
-    [transactions]
-  );
-
-  const goalPct =
-    budget.savingsTarget > 0
-      ? Math.min(100, Math.round((summary.totalInvested / budget.savingsTarget) * 100))
-      : summary.totalInvested > 0
-        ? 100
-        : 0;
-  const goalAchieved = budget.savingsTarget > 0 && summary.totalInvested >= budget.savingsTarget;
 
   // Build SVG Donut Ring geometry (r=44 -> circumference ~ 276.46).
   const radius = 44;
@@ -201,11 +156,11 @@ export function PocketPage() {
         });
       }
     }
-    if (summary.totalInvested > 0) {
+    if (FEATURES.INVESTMENTS && summary.totalInvested > 0) {
       rawItems.push({
         key: 'Investments',
         amount: summary.totalInvested,
-        color: SLICE_COLORS.Investments,
+        color: '#2CE584',
       });
     }
 
@@ -236,175 +191,138 @@ export function PocketPage() {
       ? (slices.find((s) => s.key === selectedSliceKey) ?? null)
       : null;
 
-  // Pace / Burn-rate calculations
+  // Pace / Burn-rate calculations against monthly spend target
   const { elapsedPct } = getDaysElapsedAndTotalInISTMonth(selectedMonth);
-  const spendableBudget = Math.max(0, budget.monthlySalary - budget.savingsTarget);
   const spendableUsedPct =
-    spendableBudget > 0
-      ? Math.min(100, Math.round((summary.totalSpent / spendableBudget) * 1000) / 10)
-      : summary.totalSpent > 0
-        ? 100
-        : 0;
-  const expectedSpendToDate = spendableBudget * (elapsedPct / 100);
+    spendTarget > 0
+      ? Math.min(100, Math.round((summary.totalSpent / spendTarget) * 1000) / 10)
+      : 0;
+  const expectedSpendToDate = spendTarget * (elapsedPct / 100);
   const paceDelta = expectedSpendToDate - summary.totalSpent;
   const daysLeftForTrim = Math.max(1, summary.daysRemainingInMonth);
   const trimPerDay = paceDelta < 0 ? Math.ceil(Math.abs(paceDelta) / daysLeftForTrim) : 0;
 
-  const editableExpenseCategories = useMemo(
-    () => budget.categories.filter((c) => c.type === 'Expense' && c.active),
-    [budget.categories]
+  const expenseCategories = useMemo(
+    () => selectedBudget.categories.filter((c) => c.type === 'Expense' && c.active),
+    [selectedBudget.categories]
   );
-
-  const startEditingLimits = () => {
-    haptics.light();
-    const initial: Record<string, string> = {
-      Monthly_Salary: String(budget.monthlySalary),
-      Savings_Target: String(budget.savingsTarget),
-    };
-    for (const cat of editableExpenseCategories) {
-      initial[cat.key] = String(cat.monthlyLimit);
-    }
-    setDraftLimits(initial);
-    setBudgetError(null);
-    setEditingLimits(true);
-  };
-
-  const handleSaveBudget = (e: FormEvent) => {
-    e.preventDefault();
-    setBudgetError(null);
-
-    const updates: BudgetUpdateEntry[] = [];
-    for (const [key, rawVal] of Object.entries(draftLimits)) {
-      const num = Number(rawVal);
-      if (!Number.isFinite(num) || num < 0 || num > MAX_BUDGET_LIMIT) {
-        haptics.error();
-        setBudgetError(`"${key}" limit must be between 0 and ₹1,00,00,000.`);
-        return;
-      }
-      updates.push({ key, monthlyLimit: num });
-    }
-
-    updateBudget(updates);
-    setEditingLimits(false);
-  };
 
   return (
     <div className="space-y-4">
-      {/* 1. Vibrant Electric Mint Investment Pocket Card */}
-      <section className="rounded-3xl bg-accent text-accent-ink p-5 text-center relative overflow-hidden">
-        <div className="flex flex-col items-center">
-          <div className="w-11 h-11 rounded-2xl bg-black/12 flex items-center justify-center mb-2.5">
-            <PiggyBank className="w-5 h-5" strokeWidth={2.2} />
-          </div>
-
-          <span className="text-xs font-bold uppercase tracking-wider opacity-85">
-            Investment Pocket • {formatMonthYearLabel(selectedMonth)}
-          </span>
-
-          <div className="mt-2">
-            <AnimatedAmount
-              value={summary.totalInvested}
-              className="text-[38px] leading-none font-extrabold tracking-tight"
-            />
-          </div>
-
-          <div className="mt-2.5 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/12 text-[11px] font-bold">
-            <span>
-              Goal: <Amount value={budget.savingsTarget} />
-            </span>
-            <span className="opacity-60">•</span>
-            <span>
-              {goalAchieved ? 'Goal achieved ✓' : `${goalPct}% of monthly goal`}
-            </span>
-          </div>
-        </div>
-
-        {/* Dual EcoFin Action Pills */}
-        <div className="grid grid-cols-2 gap-2.5 mt-5">
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={() => openQuickAdd('Investment')}
-            className="py-3 px-4 rounded-2xl bg-[#09090B] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <Plus className="w-4 h-4" strokeWidth={2.5} />
-            <span>Invest</span>
-          </motion.button>
-
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={() => openQuickAdd('Expense')}
-            className="py-3 px-4 rounded-2xl bg-black/14 hover:bg-black/20 text-accent-ink font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" strokeWidth={2.5} />
-            <span>Expense</span>
-          </motion.button>
-        </div>
-      </section>
-
-      {/* 1B. Pending Friend Split Recoveries ("To Recover") */}
-      <section className="rounded-3xl bento-card p-5 space-y-3">
+      {/* 1. Vibrant Electric Mint Monthly Budget & Savings Card */}
+      <section className="rounded-3xl bg-accent text-accent-ink p-5 relative overflow-hidden">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-warning" />
-            <h2 className="text-sm font-bold text-ink">To Recover</h2>
+            <div className="w-9 h-9 rounded-2xl bg-black/12 flex items-center justify-center shrink-0">
+              <Wallet className="w-4 h-4" strokeWidth={2.2} />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider opacity-85 block">
+                Monthly Budget
+              </span>
+              <span className="text-xs font-semibold font-mono-nums opacity-90">
+                {formatMonthYearLabel(selectedMonth)}
+              </span>
+            </div>
           </div>
-          <span
-            className={`px-2.5 py-0.5 rounded-full text-xs font-bold font-mono-nums ${
-              metrics.pendingRecoveriesTotal > 0
-                ? 'bg-warning/15 text-warning'
-                : 'bg-surface-elevated text-ink-muted'
-            }`}
+
+          <button
+            type="button"
+            onClick={() => openBudgetSheet(selectedMonth)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/14 hover:bg-black/22 text-xs font-bold transition-colors cursor-pointer"
           >
-            <Amount value={metrics.pendingRecoveriesTotal} />
-          </span>
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>{budgetConfigured ? 'Set / Reset Budget' : 'Set Budget'}</span>
+          </button>
         </div>
 
-        {pendingSplitTxns.length === 0 ? (
-          <p className="text-xs text-ink-muted">
-            All settled up — no pending friend recoveries.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {pendingSplitTxns.map((txn) => {
-              const owed =
-                typeof txn.split_owed === 'number' && txn.split_owed > 0
-                  ? txn.split_owed
-                  : roundMoney((txn.split_total ?? 0) - txn.amount);
-              return (
-                <div
-                  key={txn.txn_id}
-                  className="rounded-2xl bg-surface-elevated/75 border border-subtle px-3 py-2.5 flex items-center justify-between gap-2.5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => openEditTransaction(txn)}
-                    className="min-w-0 flex-1 text-left cursor-pointer"
-                  >
-                    <p className="text-xs font-bold text-ink truncate">
-                      {txn.split_with || 'Friend'} owes <Amount value={owed} className="text-warning" />
-                    </p>
-                    <p className="text-[11px] text-ink-muted truncate mt-0.5">
-                      {txn.note || txn.category} • <span className="font-mono-nums">{txn.date.slice(5)}</span>
-                    </p>
-                  </button>
+        {!budgetConfigured ? (
+          <div className="mt-4 space-y-3">
+            <div>
+              <span className="text-xs font-semibold opacity-80 block">Spent so far</span>
+              <AnimatedAmount
+                value={summary.totalSpent}
+                className="text-[36px] leading-none font-extrabold tracking-tight mt-1 block"
+              />
+            </div>
 
-                  <button
-                    type="button"
-                    onClick={() => settleSplitTransaction(txn.txn_id)}
-                    className="shrink-0 px-3 py-1.5 rounded-xl bg-accent/15 border border-accent/35 text-accent text-[11px] font-bold hover:bg-accent/25 active:scale-95 transition-all cursor-pointer"
-                  >
-                    Mark Settled ✓
-                  </button>
-                </div>
-              );
-            })}
+            <p className="text-xs font-semibold opacity-85">
+              No monthly budget configured for {formatMonthYearLabel(selectedMonth)}.
+            </p>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={() => openBudgetSheet(selectedMonth)}
+                className="py-3 px-4 rounded-2xl bg-[#09090B] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Set Budget</span>
+              </motion.button>
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={() => openQuickAdd('Expense')}
+                className="py-3 px-4 rounded-2xl bg-black/14 hover:bg-black/20 text-accent-ink font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" strokeWidth={2.5} />
+                <span>Expense</span>
+              </motion.button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-4">
+            <div>
+              <span className="text-xs font-semibold opacity-80 block">Remaining</span>
+              <AnimatedAmount
+                value={summary.remainingBalance}
+                className="text-[38px] leading-none font-extrabold tracking-tight mt-1 block"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-2xl bg-black/10 px-2.5 py-2">
+                <span className="text-[10px] font-semibold opacity-75 block">Total Funds</span>
+                <Amount value={totalBudgetAmount} className="text-xs font-extrabold mt-0.5 block" />
+              </div>
+              <div className="rounded-2xl bg-black/10 px-2.5 py-2">
+                <span className="text-[10px] font-semibold opacity-75 block">Spend Target</span>
+                <Amount value={spendTarget} className="text-xs font-extrabold mt-0.5 block" />
+              </div>
+              <div className="rounded-2xl bg-black/10 px-2.5 py-2">
+                <span className="text-[10px] font-semibold opacity-75 block">Savings Goal</span>
+                <Amount value={savingsTarget} className="text-xs font-extrabold mt-0.5 block" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={() => openBudgetSheet(selectedMonth)}
+                className="py-3 px-3 rounded-2xl bg-[#09090B] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Set / Reset Budget</span>
+              </motion.button>
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={() => openQuickAdd('Expense')}
+                className="py-3 px-4 rounded-2xl bg-black/14 hover:bg-black/20 text-accent-ink font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" strokeWidth={2.5} />
+                <span>Expense</span>
+              </motion.button>
+            </div>
           </div>
         )}
       </section>
 
-      {/* 1C. AI Spending Coach Card */}
+      {/* 2. AI Spending Coach Card */}
       <section className="rounded-3xl bento-card p-5 space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -506,7 +424,7 @@ export function PocketPage() {
         )}
       </section>
 
-      {/* 2. Monthly Insights Card: SVG Donut + Pace / Burn-Rate */}
+      {/* 3. Monthly Insights Card: SVG Donut + Pace / Burn-Rate */}
       <section className="rounded-3xl bento-card p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold text-ink">Monthly Insights</h2>
@@ -516,7 +434,6 @@ export function PocketPage() {
         </div>
 
         <div className="flex items-center gap-4">
-          {/* Interactive SVG Donut Ring */}
           <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
             <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
               <circle
@@ -555,7 +472,7 @@ export function PocketPage() {
 
             <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-2">
               <span className="text-[9px] font-semibold uppercase tracking-wide text-ink-muted truncate max-w-[66px]">
-                {activeSlice ? `${activeSlice.percent}%` : 'Outflow'}
+                {activeSlice ? `${activeSlice.percent}%` : 'Spent'}
               </span>
               <Amount
                 value={activeSlice ? activeSlice.amount : totalOutflow}
@@ -564,11 +481,10 @@ export function PocketPage() {
             </div>
           </div>
 
-          {/* Interactive Legend */}
           <div className="flex-1 min-w-0 space-y-1.5">
             {slices.length === 0 ? (
               <p className="text-xs text-ink-muted">
-                Log expenses or investments to see category allocation.
+                Log expenses to see category allocation.
               </p>
             ) : (
               slices.map((slice) => {
@@ -605,234 +521,89 @@ export function PocketPage() {
         </div>
 
         {/* Pace / Burn-Rate Indicator */}
-        <div className="pt-3 border-t border-subtle space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-ink-muted">Spending Pace</span>
-            <span
-              className={`font-bold ${
-                paceDelta >= 0 ? 'text-accent' : 'text-warning'
-              }`}
-            >
-              {paceDelta >= 0 ? (
-                <>
-                  On track — <Amount value={Math.round(paceDelta)} /> ahead of pace
-                </>
-              ) : (
-                <>
-                  Slightly fast — trim <Amount value={trimPerDay} />/day
-                </>
-              )}
-            </span>
-          </div>
+        {budgetConfigured && spendTarget > 0 ? (
+          <div className="pt-3 border-t border-subtle space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-ink-muted">Spending Pace</span>
+              <span className={`font-bold ${paceDelta >= 0 ? 'text-accent' : 'text-warning'}`}>
+                {paceDelta >= 0 ? (
+                  <>
+                    On track — <Amount value={Math.round(paceDelta)} /> ahead of pace
+                  </>
+                ) : (
+                  <>
+                    Slightly fast — trim <Amount value={trimPerDay} />/day
+                  </>
+                )}
+              </span>
+            </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] font-mono-nums text-ink-muted">
-              <span>Month Elapsed: {elapsedPct}%</span>
-              <span>Spendable Used: {spendableUsedPct}%</span>
-            </div>
-            <div className="h-2 w-full rounded-full bg-surface-elevated relative overflow-hidden">
-              <div
-                style={{ width: `${Math.min(100, spendableUsedPct)}%` }}
-                className={`h-full rounded-full transition-all duration-300 ${
-                  paceDelta >= 0 ? 'bg-accent' : 'bg-warning'
-                }`}
-              />
-              {/* Subtle vertical marker for month elapsed % */}
-              <div
-                style={{ left: `${Math.min(99, elapsedPct)}%` }}
-                title="Month elapsed marker"
-                className="absolute top-0 bottom-0 w-0.5 bg-contrast/80"
-              />
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-mono-nums text-ink-muted">
+                <span>Month Elapsed: {elapsedPct}%</span>
+                <span>Spendable Used: {spendableUsedPct}%</span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-surface-elevated relative overflow-hidden">
+                <div
+                  style={{ width: `${Math.min(100, spendableUsedPct)}%` }}
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    paceDelta >= 0 ? 'bg-accent' : 'bg-warning'
+                  }`}
+                />
+                <div
+                  style={{ left: `${Math.min(99, elapsedPct)}%` }}
+                  title="Month elapsed marker"
+                  className="absolute top-0 bottom-0 w-0.5 bg-contrast/80"
+                />
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="pt-3 border-t border-subtle flex items-center justify-between text-xs text-ink-muted">
+            <span>Set a spend target to unlock pace tracking</span>
+            <button
+              type="button"
+              onClick={() => openBudgetSheet(selectedMonth)}
+              className="text-accent font-bold cursor-pointer"
+            >
+              Configure →
+            </button>
+          </div>
+        )}
       </section>
 
-      {/* 3. Budget & Salary Controls Card */}
-      <section className="rounded-3xl bento-card p-5 space-y-3.5">
+      {/* 4. Category Caps Summary (Links to MonthlyBudgetSheet) */}
+      <section className="rounded-3xl bento-card p-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold text-ink">Budget &amp; Salary Controls</h2>
+            <h2 className="text-sm font-bold text-ink">Category Limits</h2>
             <p className="text-[11px] text-ink-muted">
-              Syncs with Budget_Config in Google Sheets
+              Per-month caps for {formatMonthYearLabel(selectedMonth)}
             </p>
           </div>
-
-          {!editingLimits ? (
-            <button
-              type="button"
-              onClick={startEditingLimits}
-              className="px-3 py-1.5 rounded-xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
-            >
-              <Pencil className="w-3 h-3 text-accent" />
-              <span>Edit Limits</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                haptics.light();
-                setEditingLimits(false);
-                setBudgetError(null);
-              }}
-              className="px-3 py-1.5 rounded-xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink-muted hover:text-ink flex items-center gap-1 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>Cancel</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => openBudgetSheet(selectedMonth)}
+            className="px-3 py-1.5 rounded-xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink hover:opacity-90 cursor-pointer"
+          >
+            {budgetConfigured ? 'Edit Caps' : 'Set Budget'}
+          </button>
         </div>
 
-        {!editingLimits ? (
-          <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-2xl bg-surface-elevated/75 border border-subtle px-3 py-2.5">
-                <span className="text-[11px] text-ink-muted block">Monthly Salary</span>
-                <Amount value={budget.monthlySalary} className="text-sm font-bold text-ink mt-0.5 block" />
-              </div>
-              <div className="rounded-2xl bg-surface-elevated/75 border border-subtle px-3 py-2.5">
-                <span className="text-[11px] text-ink-muted block">Savings Target</span>
-                <Amount value={budget.savingsTarget} className="text-sm font-bold text-accent mt-0.5 block" />
-              </div>
+        <div className="divide-y divide-subtle rounded-2xl bg-surface-elevated/55 border border-subtle px-3.5">
+          {expenseCategories.map((cat) => (
+            <div key={cat.key} className="py-2.5 flex items-center justify-between text-xs">
+              <span className="font-semibold text-ink">{cat.key}</span>
+              <span className="font-bold font-mono-nums text-ink">
+                {budgetConfigured && cat.monthlyLimit > 0 ? (
+                  <Amount value={cat.monthlyLimit} />
+                ) : (
+                  <span className="text-ink-muted font-medium">No cap</span>
+                )}
+              </span>
             </div>
-
-            <div className="divide-y divide-subtle rounded-2xl bg-surface-elevated/55 border border-subtle px-3.5">
-              {editableExpenseCategories.map((cat) => (
-                <div key={cat.key} className="py-2.5 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-ink">{cat.key}</span>
-                  <Amount value={cat.monthlyLimit} className="font-bold text-ink" />
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={handleSaveBudget} className="space-y-3">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label
-                  htmlFor="budget-Monthly_Salary"
-                  className="block text-[11px] font-semibold text-ink-muted mb-1"
-                >
-                  Monthly Salary ({CURRENCY_SYMBOL})
-                </label>
-                <input
-                  id="budget-Monthly_Salary"
-                  type="number"
-                  min="0"
-                  max={MAX_BUDGET_LIMIT}
-                  step="1"
-                  inputMode="numeric"
-                  value={draftLimits.Monthly_Salary ?? '0'}
-                  onChange={(e) =>
-                    setDraftLimits((prev) => ({ ...prev, Monthly_Salary: e.target.value }))
-                  }
-                  className="w-full h-10 px-3 rounded-2xl bg-surface-elevated border border-subtle text-xs font-bold font-mono-nums text-ink focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="budget-Savings_Target"
-                  className="block text-[11px] font-semibold text-ink-muted mb-1"
-                >
-                  Savings Target ({CURRENCY_SYMBOL})
-                </label>
-                <input
-                  id="budget-Savings_Target"
-                  type="number"
-                  min="0"
-                  max={MAX_BUDGET_LIMIT}
-                  step="1"
-                  inputMode="numeric"
-                  value={draftLimits.Savings_Target ?? '0'}
-                  onChange={(e) =>
-                    setDraftLimits((prev) => ({ ...prev, Savings_Target: e.target.value }))
-                  }
-                  className="w-full h-10 px-3 rounded-2xl bg-surface-elevated border border-subtle text-xs font-bold font-mono-nums text-ink focus:outline-none focus:border-accent"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              {editableExpenseCategories.map((cat) => (
-                <div key={cat.key} className="flex items-center justify-between gap-3">
-                  <label
-                    htmlFor={`budget-${cat.key}`}
-                    className="text-xs font-semibold text-ink truncate"
-                  >
-                    {cat.key}
-                  </label>
-                  <input
-                    id={`budget-${cat.key}`}
-                    type="number"
-                    min="0"
-                    max={MAX_BUDGET_LIMIT}
-                    step="1"
-                    inputMode="numeric"
-                    value={draftLimits[cat.key] ?? '0'}
-                    onChange={(e) =>
-                      setDraftLimits((prev) => ({ ...prev, [cat.key]: e.target.value }))
-                    }
-                    className="w-28 h-9 px-3 rounded-xl bg-surface-elevated border border-subtle text-xs font-bold font-mono-nums text-right text-ink focus:outline-none focus:border-accent"
-                  />
-                </div>
-              ))}
-            </div>
-
-            {budgetError && (
-              <p className="text-xs font-medium text-danger">{budgetError}</p>
-            )}
-
-            <button
-              type="submit"
-              className="w-full py-3 px-4 rounded-2xl bg-accent text-accent-ink font-extrabold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer"
-            >
-              <Check className="w-4 h-4" strokeWidth={2.5} />
-              <span>Save &amp; Sync Budget</span>
-            </button>
-          </form>
-        )}
-      </section>
-
-      {/* 4. Recent Investments List */}
-      <section className="rounded-3xl bento-card p-4">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-accent" />
-            <h2 className="text-sm font-bold text-ink">Recent Investments</h2>
-          </div>
-          <span className="text-[11px] font-semibold font-mono-nums text-ink-muted">
-            {investmentTxns.length} {investmentTxns.length === 1 ? 'entry' : 'entries'}
-          </span>
+          ))}
         </div>
-
-        {investmentTxns.length === 0 ? (
-          <div className="rounded-2xl bg-surface-elevated/60 border border-subtle px-4 py-5 text-center">
-            <p className="text-xs font-semibold text-ink">
-              No investments logged in {formatMonthYearLabel(selectedMonth)}
-            </p>
-            <button
-              type="button"
-              onClick={() => openQuickAdd('Investment')}
-              className="mt-3 px-4 py-2 rounded-2xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-              <span>Log SIP / Investment</span>
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {investmentTxns.map((txn) => (
-              <TransactionRow
-                key={txn.txn_id}
-                txn={txn}
-                showSyncStatus={isCloudConfigured}
-                subtitlePrefix={txn.date.slice(5)}
-                onSelect={openEditTransaction}
-              />
-            ))}
-          </div>
-        )}
       </section>
     </div>
   );

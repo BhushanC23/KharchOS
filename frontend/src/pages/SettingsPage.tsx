@@ -26,6 +26,7 @@ import {
   APP_VERSION,
   AUTO_LOCK_OPTIONS,
   CURRENCY_SYMBOL,
+  FEATURES,
   PIN_LENGTH,
 } from '../config/appConfig';
 import { useApp, useFinance, useSecurity } from '../context/contextStore';
@@ -786,28 +787,30 @@ export function SettingsPage() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={presetType}
-                onChange={(e) => {
-                  const nextType = e.target.value as TransactionType;
-                  setPresetType(nextType);
-                  setPresetCategory(
-                    nextType === 'Investment' ? 'Investments' : 'Mess & Food'
-                  );
-                }}
-                aria-label="Preset type"
-                className="h-9 px-3 rounded-xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink focus:outline-none focus:border-accent"
-              >
-                <option value="Expense">Expense</option>
-                <option value="Investment">Investment</option>
-              </select>
+            <div className={FEATURES.INVESTMENTS ? 'grid grid-cols-2 gap-2' : 'space-y-2'}>
+              {FEATURES.INVESTMENTS && (
+                <select
+                  value={presetType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as TransactionType;
+                    setPresetType(nextType);
+                    setPresetCategory(
+                      nextType === 'Investment' ? 'Investments' : 'Mess & Food'
+                    );
+                  }}
+                  aria-label="Preset type"
+                  className="h-9 px-3 rounded-xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink focus:outline-none focus:border-accent"
+                >
+                  <option value="Expense">Expense</option>
+                  <option value="Investment">Investment</option>
+                </select>
+              )}
 
               <select
                 value={presetCategory}
                 onChange={(e) => setPresetCategory(e.target.value)}
                 aria-label="Preset category"
-                className="h-9 px-3 rounded-xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink focus:outline-none focus:border-accent"
+                className="w-full h-9 px-3 rounded-xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink focus:outline-none focus:border-accent"
               >
                 {presetCategories.map((cat) => (
                   <option key={cat} value={cat}>

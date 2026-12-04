@@ -1,4 +1,5 @@
 import type {
+  BudgetCategoryConfig,
   BudgetConfig,
   CategoryHealthStatus,
   ComputedCategoryBreakdownItem,
@@ -6,6 +7,8 @@ import type {
   ComputedDashboardMetrics,
   DailyBunch,
   LocalTransaction,
+  MonthlyBudgetConfig,
+  MonthlyCategoryKey,
 } from '../types/finance';
 import {
   getDaysElapsedAndTotalInISTMonth,
@@ -15,17 +18,79 @@ import {
   getLast7ISTDates,
 } from './istDate';
 
+export const MONTHLY_CATEGORY_KEYS: readonly MonthlyCategoryKey[] = [
+  'PG & Rent',
+  'Mess & Food',
+  'Daily & Travel',
+  'Essentials & Misc',
+] as const;
+
+export function createEmptyMonthlyBudget(monthKey: string): MonthlyBudgetConfig {
+  return {
+    month_key: monthKey,
+    is_configured: false,
+    total_amount: 0,
+    spend_limit: 0,
+    savings_target: 0,
+    categories: {
+      'PG & Rent': 0,
+      'Mess & Food': 0,
+      'Daily & Travel': 0,
+      'Essentials & Misc': 0,
+    },
+  };
+}
+
 export const DEFAULT_BUDGET_CONFIG: BudgetConfig = {
-  monthlySalary: 20000,
-  savingsTarget: 5000,
-  categories: [
-    { key: 'PG & Rent', monthlyLimit: 8500, type: 'Expense', active: true },
-    { key: 'Mess & Food', monthlyLimit: 4000, type: 'Expense', active: true },
-    { key: 'Daily & Travel', monthlyLimit: 1500, type: 'Expense', active: true },
-    { key: 'Essentials & Misc', monthlyLimit: 1000, type: 'Expense', active: true },
-    { key: 'Investments', monthlyLimit: 5000, type: 'Investment', active: true },
-  ],
+  budgetConfigured: false,
+  totalAmount: 0,
+  spendLimit: 0,
+  monthlySalary: 0,
+  savingsTarget: 0,
+  categories: MONTHLY_CATEGORY_KEYS.map((key) => ({
+    key,
+    monthlyLimit: 0,
+    type: 'Expense',
+    active: true,
+  })),
 };
+
+export function monthlyBudgetToBudgetConfig(
+  monthlyBudget?: MonthlyBudgetConfig | null,
+  fallbackCategories?: BudgetCategoryConfig[]
+): BudgetConfig {
+  if (!monthlyBudget || !monthlyBudget.is_configured || monthlyBudget.total_amount <= 0) {
+    return DEFAULT_BUDGET_CONFIG;
+  }
+
+  const totalAmount = roundMoney(monthlyBudget.total_amount);
+  const spendLimit = roundMoney(monthlyBudget.spend_limit);
+  const savingsTarget = roundMoney(monthlyBudget.savings_target);
+
+  const categories: BudgetCategoryConfig[] = MONTHLY_CATEGORY_KEYS.map((key) => ({
+    key,
+    monthlyLimit: roundMoney(monthlyBudget.categories?.[key] ?? 0),
+    type: 'Expense',
+    active: true,
+  }));
+
+  if (fallbackCategories) {
+    for (const cat of fallbackCategories) {
+      if (!categories.some((c) => c.key === cat.key) && cat.type === 'Expense' && cat.active) {
+        categories.push({ ...cat, monthlyLimit: 0 });
+      }
+    }
+  }
+
+  return {
+    budgetConfigured: true,
+    totalAmount,
+    spendLimit,
+    monthlySalary: totalAmount,
+    savingsTarget,
+    categories,
+  };
+}
 
 export function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
@@ -141,10 +206,20 @@ export function computeDashboardMetrics(
   const last7Days = last7Dates.map((d) => last7Map.get(d)!);
 
   const daysRemainingInMonth = getDaysRemainingInISTMonth(monthKey, now);
-  const remainingBalance = roundMoney(budget.monthlySalary - totalSpent - totalInvested);
-  const spendableLeft = budget.monthlySalary - budget.savingsTarget - totalSpent;
+  const rawTotal = roundMoney(budget.totalAmount ?? budget.monthlySalary);
+  const budgetConfigured =
+    budget.budgetConfigured === true
+      ? rawTotal > 0
+      : budget.budgetConfigured === undefined && rawTotal > 0;
+  const effectiveTotal = budgetConfigured ? rawTotal : 0;
+  const effectiveSpendLimit = budgetConfigured
+    ? roundMoney(budget.spendLimit ?? Math.max(0, effectiveTotal - budget.savingsTarget))
+    : 0;
+
+  const remainingBalance = budgetConfigured ? roundMoney(effectiveTotal - totalSpent) : 0;
+  const spendableLeft = budgetConfigured ? roundMoney(effectiveSpendLimit - totalSpent) : 0;
   const safeToSpendToday =
-    daysRemainingInMonth > 0
+    budgetConfigured && daysRemainingInMonth > 0
       ? Math.max(0, Math.floor(spendableLeft / daysRemainingInMonth))
       : 0;
 
@@ -155,22 +230,18 @@ export function computeDashboardMetrics(
     if (cat.type !== 'Expense' || !cat.active) continue;
     seen.add(cat.key);
     const spent = roundMoney(categorySpentMap[cat.key] ?? 0);
-    const limit = roundMoney(cat.monthlyLimit);
+    const limit = budgetConfigured ? roundMoney(cat.monthlyLimit) : 0;
     const percent =
-      limit > 0
-        ? Math.round((spent / limit) * 10000) / 100
-        : spent > 0
-          ? 100
-          : 0;
+      limit > 0 ? Math.round((spent / limit) * 10000) / 100 : 0;
 
     categoryBreakdown.push({
       category: cat.key,
       spent,
       limit,
-      remaining: roundMoney(limit - spent),
+      remaining: limit > 0 ? roundMoney(limit - spent) : 0,
       percentage: percent,
       percent,
-      overBudget: limit > 0 ? spent > limit : spent > 0,
+      overBudget: limit > 0 ? spent > limit : false,
       status: getCategoryHealthStatus(percent),
     });
   }
@@ -178,22 +249,22 @@ export function computeDashboardMetrics(
   for (const [key, rawSpent] of Object.entries(categorySpentMap)) {
     if (seen.has(key)) continue;
     const spent = roundMoney(rawSpent);
-    const percent = spent > 0 ? 100 : 0;
     categoryBreakdown.push({
       category: key,
       spent,
       limit: 0,
-      remaining: roundMoney(-spent),
-      percentage: percent,
-      percent,
-      overBudget: spent > 0,
-      status: getCategoryHealthStatus(percent),
+      remaining: 0,
+      percentage: 0,
+      percent: 0,
+      overBudget: false,
+      status: 'safe',
     });
   }
 
   return {
     month: monthKey,
     todayIST,
+    budgetConfigured,
     summary: {
       totalSpent,
       totalInvested,

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Amount } from '../components/common/Amount';
 import { TransactionRow } from '../components/transactions/TransactionRow';
+import { FEATURES } from '../config/appConfig';
 import { useApp, useFinance } from '../context/contextStore';
 import type { DailyBunch } from '../types/finance';
 import { roundMoney } from '../utils/financeCalc';
@@ -18,6 +19,7 @@ import { haptics } from '../utils/haptics';
 import {
   formatBunchHeading,
   formatMonthYearLabel,
+  getDaysElapsedAndTotalInISTMonth,
   getISTDate,
   shiftISTDate,
   shiftISTMonthKey,
@@ -137,6 +139,12 @@ export function HistoryPage() {
   };
 
   const isViewingCurrentMonth = selectedMonth === currentMonth;
+  const { elapsedDays } = getDaysElapsedAndTotalInISTMonth(selectedMonth);
+  const dailyAverageSpend =
+    elapsedDays > 0 ? Math.round(selectedMetrics.summary.totalSpent / elapsedDays) : 0;
+  const filterChips = FEATURES.INVESTMENTS
+    ? (['All', 'Expense', 'Investment', ...expenseCategories] as const)
+    : (['All', 'Expense', ...expenseCategories] as const);
 
   return (
     <div className="space-y-4">
@@ -205,11 +213,23 @@ export function HistoryPage() {
             />
           </div>
           <div className="rounded-2xl bg-surface-elevated/80 border border-subtle px-3 py-2">
-            <span className="text-[10px] font-semibold text-ink-muted block">Invested</span>
-            <Amount
-              value={selectedMetrics.summary.totalInvested}
-              className="text-xs font-bold text-accent mt-0.5 block"
-            />
+            {FEATURES.INVESTMENTS ? (
+              <>
+                <span className="text-[10px] font-semibold text-ink-muted block">Invested</span>
+                <Amount
+                  value={selectedMetrics.summary.totalInvested}
+                  className="text-xs font-bold text-accent mt-0.5 block"
+                />
+              </>
+            ) : (
+              <>
+                <span className="text-[10px] font-semibold text-ink-muted block">Daily Avg</span>
+                <Amount
+                  value={dailyAverageSpend}
+                  className="text-xs font-bold text-accent mt-0.5 block"
+                />
+              </>
+            )}
           </div>
           <div className="rounded-2xl bg-surface-elevated/80 border border-subtle px-3 py-2">
             <span className="text-[10px] font-semibold text-ink-muted block">Total Txns</span>
@@ -244,7 +264,7 @@ export function HistoryPage() {
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-          {(['All', 'Expense', 'Investment', ...expenseCategories] as const).map((chip) => {
+          {filterChips.map((chip) => {
             const label =
               chip === 'Expense' ? 'Expenses' : chip === 'Investment' ? 'Investments' : chip;
             const active = activeFilterLabel === chip;
@@ -317,7 +337,7 @@ export function HistoryPage() {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {bunch.totalInvestment > 0 && (
+                    {FEATURES.INVESTMENTS && bunch.totalInvestment > 0 && (
                       <span className="px-2 py-0.5 rounded-full bg-accent/15 text-accent text-[11px] font-bold font-mono-nums">
                         +<Amount value={bunch.totalInvestment} />
                       </span>

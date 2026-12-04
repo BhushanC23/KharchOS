@@ -1,4 +1,5 @@
 import { Check } from 'lucide-react';
+import { FEATURES } from '../../config/appConfig';
 import type { LocalTransaction } from '../../types/finance';
 import { getCategoryVisual } from '../../utils/categoryMeta';
 import { formatISTTime12h } from '../../utils/istDate';
@@ -18,7 +19,7 @@ export function TransactionRow({
   subtitlePrefix,
 }: TransactionRowProps) {
   const { Icon } = getCategoryVisual(txn.category);
-  const isInvestment = txn.type === 'Investment';
+  const isInvestment = FEATURES.INVESTMENTS && txn.type === 'Investment';
   const syncState = txn.syncStatus ?? 'synced';
 
   return (
@@ -58,17 +59,19 @@ export function TransactionRow({
                 </span>
               </>
             )}
-            {typeof txn.split_total === 'number' && txn.split_total > txn.amount && (
-              txn.split_status === 'Settled' ? (
-                <span className="px-1.5 py-0.5 rounded-md bg-accent/15 text-accent font-semibold">
-                  Settled ✓
-                </span>
-              ) : (
-                <span className="px-1.5 py-0.5 rounded-md bg-warning/15 text-warning font-semibold">
-                  Split • <Amount value={txn.split_owed ?? txn.split_total - txn.amount} /> owed
-                </span>
-              )
-            )}
+            {FEATURES.SPLITS &&
+              typeof txn.split_total === 'number' &&
+              txn.split_total > txn.amount && (
+                txn.split_status === 'Settled' ? (
+                  <span className="px-1.5 py-0.5 rounded-md bg-accent/15 text-accent font-semibold">
+                    Settled ✓
+                  </span>
+                ) : (
+                  <span className="px-1.5 py-0.5 rounded-md bg-warning/15 text-warning font-semibold">
+                    Split • <Amount value={txn.split_owed ?? txn.split_total - txn.amount} /> owed
+                  </span>
+                )
+              )}
             {showSyncStatus && (
               <span
                 title={

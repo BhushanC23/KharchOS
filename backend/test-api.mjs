@@ -126,9 +126,11 @@ const txnInv1 = {
 };
 
 let baselineSummary = null;
+let baselineBudgetConfigured = false;
+let baselineMonthlyBudget = null;
 let baselinePendingRecoveries = 0;
 let passedCount = 0;
-const totalChecks = 9;
+const totalChecks = 10;
 
 async function runCheck(index, name, fn) {
   const started = Date.now();
@@ -144,35 +146,61 @@ async function runCheck(index, name, fn) {
 }
 
 async function cleanupResidualTestRows() {
-  if (createdTestIds.size === 0) {
-    return;
-  }
-  for (const id of [...createdTestIds]) {
-    try {
-      const res = await apiPost({
-        token: API_SECRET,
-        action: 'delete_txn',
-        payload: { txn_id: id },
-      });
-      if (res.ok || res.code === 404) {
-        createdTestIds.delete(id);
+  if (createdTestIds.size > 0) {
+    for (const id of [...createdTestIds]) {
+      try {
+        const res = await apiPost({
+          token: API_SECRET,
+          action: 'delete_txn',
+          payload: { txn_id: id },
+        });
+        if (res.ok || res.code === 404) {
+          createdTestIds.delete(id);
+        }
+      } catch (err) {
+        console.error(`Cleanup warning for ${id}: ${err.message}`);
       }
+    }
+  }
+
+  if (baselineMonthlyBudget !== null) {
+    try {
+      await apiPost({
+        token: API_SECRET,
+        action: 'set_monthly_budget',
+        payload: baselineBudgetConfigured
+          ? {
+              month_key: istNow.month,
+              is_configured: true,
+              total_amount: baselineMonthlyBudget.total_amount,
+              spend_limit: baselineMonthlyBudget.spend_limit,
+              savings_target: baselineMonthlyBudget.savings_target,
+              categories: baselineMonthlyBudget.categories,
+            }
+          : {
+              month_key: istNow.month,
+              is_configured: false,
+            },
+      });
     } catch (err) {
-      console.error(`Cleanup warning for ${id}: ${err.message}`);
+      console.error(`Budget cleanup warning for ${istNow.month}: ${err.message}`);
     }
   }
 }
 
 async function main() {
-  console.log(`Running Phase 1 API tests against ${GAS_URL} (IST month ${istNow.month})...\n`);
+  console.log(`Running Phase 5.1 API tests against ${GAS_URL} (IST month ${istNow.month})...\n`);
 
   try {
-    // 1. Unauthorized request check (wrong token -> expects 401)
-    await runCheck(1, 'Unauthorized request check (GET + POST -> 401)', async () => {
+    // 1. GET query rejection (405) + unauthorized POST check (401)
+    await runCheck(1, 'GET rejection (405) + Unauthorized POST check (401)', async () => {
       const getRes = await apiGet({ token: 'invalid-wrong-token', action: 'ping' });
       assert.equal(getRes.ok, false);
-      assert.equal(getRes.code, 401);
-      assert.equal(getRes.error, 'Unauthorized');
+      assert.equal(getRes.code, 405);
+
+      const getValidTokenRes = await apiGet({ token: API_SECRET, action: 'ping' });
+      assert.equal(getValidTokenRes.ok, false);
+      assert.equal(getValidTokenRes.code, 405);
 
       const postRes = await apiPost({
         token: 'invalid-wrong-token',
@@ -184,17 +212,23 @@ async function main() {
       assert.equal(postRes.error, 'Unauthorized');
     });
 
-    // 2. ping check (+ capture baseline dashboard so tests work even on non-empty sheets)
-    await runCheck(2, 'ping endpoint check', async () => {
-      const pingRes = await apiGet({ token: API_SECRET, action: 'ping' });
+    // 2. POST ping check (+ capture baseline dashboard so tests work even on non-empty sheets)
+    await runCheck(2, 'POST ping endpoint check', async () => {
+      const pingRes = await apiPost({ token: API_SECRET, action: 'ping', payload: {} });
       assert.equal(pingRes.ok, true);
-      assert.equal(pingRes.version, '1.0.0');
+      assert.equal(pingRes.version, '1.1.0');
       assert.ok(typeof pingRes.serverTimeIST === 'string' && pingRes.serverTimeIST.includes('+05:30'));
       assert.ok(typeof pingRes.sheetName === 'string' && pingRes.sheetName.length > 0);
 
-      const baseDash = await apiGet({ token: API_SECRET, action: 'dashboard', month: istNow.month });
+      const baseDash = await apiPost({
+        token: API_SECRET,
+        action: 'dashboard',
+        payload: { month: istNow.month },
+      });
       assert.equal(baseDash.ok, true);
       baselineSummary = baseDash.summary;
+      baselineBudgetConfigured = Boolean(baseDash.budgetConfigured);
+      baselineMonthlyBudget = baseDash.monthlyBudget ?? null;
       baselinePendingRecoveries = Number(baseDash.pendingRecoveriesTotal ?? 0);
     });
 
@@ -242,14 +276,15 @@ async function main() {
     });
 
     // 6. dashboard check (separate Expense vs Investment, dailyBunches grouping, formula safety)
-    await runCheck(6, 'dashboard calculations, dailyBunches & formula safety', async () => {
-      const dash = await apiGet({
+    await runCheck(6, 'POST dashboard calculations, dailyBunches & formula safety', async () => {
+      const dash = await apiPost({
         token: API_SECRET,
         action: 'dashboard',
-        month: istNow.month,
+        payload: { month: istNow.month },
       });
       assert.equal(dash.ok, true);
       assert.equal(dash.month, istNow.month);
+      assert.equal(typeof dash.budgetConfigured, 'boolean');
       assert.ok(dash.budget && typeof dash.budget.monthlySalary === 'number');
       assert.ok(typeof dash.sheetUrl === 'string' && dash.sheetUrl.length > 0);
       assert.ok(Array.isArray(dash.last7Days) && dash.last7Days.length === 7);
@@ -261,17 +296,20 @@ async function main() {
       assert.equal(spentDelta, 200);
       assert.equal(investedDelta, 500);
 
-      // Verify summary formulas.
-      const expectedRemaining = Math.round(
-        (dash.budget.monthlySalary - dash.summary.totalSpent - dash.summary.totalInvested) * 100
-      ) / 100;
-      assert.equal(dash.summary.remainingBalance, expectedRemaining);
-
-      const spendableLeft = dash.budget.monthlySalary - dash.budget.savingsTarget - dash.summary.totalSpent;
-      const expectedSafeToSpend = dash.summary.daysRemainingInMonth > 0
-        ? Math.max(0, Math.floor(spendableLeft / dash.summary.daysRemainingInMonth))
-        : 0;
-      assert.equal(dash.summary.safeToSpendToday, expectedSafeToSpend);
+      // Verify variable budget summary formulas (0 when unconfigured).
+      if (dash.budgetConfigured) {
+        const expectedRemaining = Math.round((dash.budget.totalAmount - dash.summary.totalSpent) * 100) / 100;
+        assert.equal(dash.summary.remainingBalance, expectedRemaining);
+        const spendableLeft = dash.budget.spendLimit - dash.summary.totalSpent;
+        const expectedSafeToSpend = dash.summary.daysRemainingInMonth > 0
+          ? Math.max(0, Math.floor(spendableLeft / dash.summary.daysRemainingInMonth))
+          : 0;
+        assert.equal(dash.summary.safeToSpendToday, expectedSafeToSpend);
+      } else {
+        assert.equal(dash.budget.totalAmount, 0);
+        assert.equal(dash.summary.remainingBalance, 0);
+        assert.equal(dash.summary.safeToSpendToday, 0);
+      }
 
       // Verify no duplicates inserted across checks 3, 4, 5.
       const matchingExp1 = dash.transactions.filter((t) => t.txn_id === txnExp1.txn_id);
@@ -317,10 +355,10 @@ async function main() {
       assert.equal(updateRes.ok, true);
       assert.equal(updateRes.txn_id, txnExp1.txn_id);
 
-      const dash = await apiGet({
+      const dash = await apiPost({
         token: API_SECRET,
         action: 'dashboard',
-        month: istNow.month,
+        payload: { month: istNow.month },
       });
       assert.equal(dash.ok, true);
       const updated = dash.transactions.find((t) => t.txn_id === txnExp1.txn_id);
@@ -364,10 +402,10 @@ async function main() {
       assert.equal(delMissing.ok, false);
       assert.equal(delMissing.code, 404);
 
-      const dashAfter = await apiGet({
+      const dashAfter = await apiPost({
         token: API_SECRET,
         action: 'dashboard',
-        month: istNow.month,
+        payload: { month: istNow.month },
       });
       assert.equal(dashAfter.ok, true);
       for (const id of [txnExp1.txn_id, txnExp2.txn_id, txnInv1.txn_id]) {
@@ -403,10 +441,10 @@ async function main() {
       assert.equal(addRes.ok, true);
       createdTestIds.add(splitTxn.txn_id);
 
-      const dashPending = await apiGet({
+      const dashPending = await apiPost({
         token: API_SECRET,
         action: 'dashboard',
-        month: istNow.month,
+        payload: { month: istNow.month },
       });
       assert.equal(dashPending.ok, true);
       const foundSplit = dashPending.transactions.find((t) => t.txn_id === splitTxn.txn_id);
@@ -435,10 +473,10 @@ async function main() {
       });
       assert.equal(settleRes.ok, true);
 
-      const dashSettled = await apiGet({
+      const dashSettled = await apiPost({
         token: API_SECRET,
         action: 'dashboard',
-        month: istNow.month,
+        payload: { month: istNow.month },
       });
       assert.equal(dashSettled.ok, true);
       const settledRow = dashSettled.transactions.find((t) => t.txn_id === splitTxn.txn_id);
@@ -458,6 +496,68 @@ async function main() {
       });
       assert.equal(delSplit.ok, true);
       createdTestIds.delete(splitTxn.txn_id);
+    });
+
+    // 10. set_monthly_budget (upsert -> dashboard budgetConfigured: true -> reset -> false)
+    await runCheck(10, 'set_monthly_budget upsert & reset lifecycle', async () => {
+      const setRes = await apiPost({
+        token: API_SECRET,
+        action: 'set_monthly_budget',
+        payload: {
+          month_key: istNow.month,
+          is_configured: true,
+          total_amount: 16000,
+          spend_limit: 12000,
+          savings_target: 4000,
+          categories: {
+            'PG & Rent': 7000,
+            'Mess & Food': 3000,
+            'Daily & Travel': 1200,
+            'Essentials & Misc': 800,
+          },
+        },
+      });
+      assert.equal(setRes.ok, true);
+      assert.equal(setRes.month_key, istNow.month);
+      assert.equal(setRes.budgetConfigured, true);
+
+      const dashConfigured = await apiPost({
+        token: API_SECRET,
+        action: 'dashboard',
+        payload: { month: istNow.month },
+      });
+      assert.equal(dashConfigured.ok, true);
+      assert.equal(dashConfigured.budgetConfigured, true);
+      assert.equal(dashConfigured.budget.totalAmount, 16000);
+      assert.equal(dashConfigured.budget.spendLimit, 12000);
+      assert.equal(dashConfigured.budget.savingsTarget, 4000);
+      assert.equal(
+        dashConfigured.summary.remainingBalance,
+        Math.round((16000 - dashConfigured.summary.totalSpent) * 100) / 100
+      );
+
+      // Reset month budget back to unconfigured (0 default).
+      const resetRes = await apiPost({
+        token: API_SECRET,
+        action: 'set_monthly_budget',
+        payload: {
+          month_key: istNow.month,
+          is_configured: false,
+        },
+      });
+      assert.equal(resetRes.ok, true);
+      assert.equal(resetRes.budgetConfigured, false);
+
+      const dashReset = await apiPost({
+        token: API_SECRET,
+        action: 'dashboard',
+        payload: { month: istNow.month },
+      });
+      assert.equal(dashReset.ok, true);
+      assert.equal(dashReset.budgetConfigured, false);
+      assert.equal(dashReset.budget.totalAmount, 0);
+      assert.equal(dashReset.summary.remainingBalance, 0);
+      assert.equal(dashReset.summary.safeToSpendToday, 0);
     });
 
     console.log(`\nALL CHECKS PASSED (${passedCount}/${totalChecks})`);

@@ -38,6 +38,22 @@ export interface LocalTransaction extends TransactionRecord {
   syncStatus?: SyncStatus;
 }
 
+export type MonthlyCategoryKey =
+  | 'PG & Rent'
+  | 'Mess & Food'
+  | 'Daily & Travel'
+  | 'Essentials & Misc';
+
+export interface MonthlyBudgetConfig {
+  month_key: string;
+  is_configured: boolean;
+  total_amount: number;
+  spend_limit: number;
+  savings_target: number;
+  categories: Record<MonthlyCategoryKey, number>;
+  updated_at?: string;
+}
+
 export interface BudgetCategoryConfig {
   key: string;
   monthlyLimit: number;
@@ -46,6 +62,9 @@ export interface BudgetCategoryConfig {
 }
 
 export interface BudgetConfig {
+  budgetConfigured?: boolean;
+  totalAmount?: number;
+  spendLimit?: number;
   monthlySalary: number;
   savingsTarget: number;
   categories: BudgetCategoryConfig[];
@@ -117,6 +136,7 @@ export interface DashboardSummary {
 export interface ComputedDashboardMetrics {
   month: string;
   todayIST: string;
+  budgetConfigured: boolean;
   summary: DashboardSummary;
   categoryBreakdown: ComputedCategoryBreakdownItem[];
   last7Days: ComputedDailyChartPoint[];
@@ -128,6 +148,8 @@ export interface ComputedDashboardMetrics {
 export interface DashboardResponse {
   ok: true;
   month: string;
+  budgetConfigured?: boolean;
+  monthlyBudget?: MonthlyBudgetConfig;
   budget: BudgetConfig;
   summary: DashboardSummary;
   categoryBreakdown: CategoryBreakdownItem[];
@@ -136,6 +158,13 @@ export interface DashboardResponse {
   transactions: TransactionRecord[];
   pendingRecoveriesTotal?: number;
   sheetUrl: string;
+}
+
+export interface SetMonthlyBudgetResponse {
+  ok: true;
+  month_key: string;
+  budgetConfigured: boolean;
+  budget: MonthlyBudgetConfig;
 }
 
 export interface AddTxnResponse {
@@ -196,6 +225,15 @@ export type PendingMutationItem =
       queuedAt: string;
       attempts: number;
       lastError?: string;
+    }
+  | {
+      id: string;
+      action: 'set_monthly_budget';
+      month_key: string;
+      payload: MonthlyBudgetConfig;
+      queuedAt: string;
+      attempts: number;
+      lastError?: string;
     };
 
 export interface QuickAddPreset {
@@ -222,11 +260,14 @@ export interface ApiErrorResponse {
 }
 
 export type PostActionName =
+  | 'ping'
+  | 'dashboard'
   | 'add_txn'
   | 'batch_sync'
   | 'update_txn'
   | 'delete_txn'
-  | 'update_budget';
+  | 'update_budget'
+  | 'set_monthly_budget';
 
 export interface ConnectionMetadata {
   sheetName: string | null;

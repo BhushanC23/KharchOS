@@ -6,12 +6,14 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { FEATURES } from '../config/appConfig';
 import { fetchAiInsightsViaApi, parseReceiptViaApi } from '../services/aiClient';
 import { fetchDashboard, postAction, type ApiCredentials } from '../services/api';
 import { consumeSharedPayload } from '../services/shareInbox';
 import {
   applyBudgetUpdatesLocally,
   coalesceDeleteTransaction,
+  coalesceSetMonthlyBudget,
   coalesceUpdateBudget,
   coalesceUpdateTransaction,
   DEFAULT_QUICK_PRESETS,
@@ -22,6 +24,7 @@ import {
   reconcileServerAndPending,
   saveBudgetConfig,
   saveLastSyncedAt,
+  saveMonthlyBudgets,
   savePendingMutations,
   savePendingQueue,
   saveQuickPresets,
@@ -34,20 +37,34 @@ import type {
   BudgetConfig,
   BudgetUpdateEntry,
   LocalTransaction,
+  MonthlyBudgetConfig,
   MutationOkResponse,
   PendingMutationItem,
   PendingQueueItem,
   QuickAddPreset,
+  SetMonthlyBudgetResponse,
   SplitStatus,
   ToastMessage,
   TransactionType,
   UpdateBudgetResponse,
 } from '../types/finance';
-import { computeDashboardMetrics, roundMoney } from '../utils/financeCalc';
+import {
+  computeDashboardMetrics,
+  createEmptyMonthlyBudget,
+  MONTHLY_CATEGORY_KEYS,
+  monthlyBudgetToBudgetConfig,
+  roundMoney,
+} from '../utils/financeCalc';
 import { formatCurrency } from '../utils/format';
 import { haptics } from '../utils/haptics';
 import { compressImageToJpegBase64 } from '../utils/imageCompress';
-import { getISTDate, getISTMonthKey, getISTTime, getISTTimestamp } from '../utils/istDate';
+import {
+  formatMonthYearLabel,
+  getISTDate,
+  getISTMonthKey,
+  getISTTime,
+  getISTTimestamp,
+} from '../utils/istDate';
 import { parseSmsLocally } from '../utils/smsParser';
 import {
   FinanceContext,
@@ -55,6 +72,7 @@ import {
   useSecurity,
   type AddTransactionInput,
   type QuickAddDraft,
+  type SetMonthlyBudgetInput,
   type UpdateTransactionInput,
 } from './contextStore';
 
@@ -104,7 +122,12 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   const [currentMonth, setCurrentMonth] = useState<string>(() => getISTMonthKey());
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getISTMonthKey());
   const [transactions, setTransactions] = useState<LocalTransaction[]>(initialPersisted.transactions);
-  const [budget, setBudget] = useState<BudgetConfig>(initialPersisted.budget);
+  const [legacyBudget, setLegacyBudget] = useState<BudgetConfig>(initialPersisted.budget);
+  const [monthlyBudgets, setMonthlyBudgets] = useState<Record<string, MonthlyBudgetConfig>>(
+    initialPersisted.monthlyBudgets
+  );
+  const [budgetSheetOpen, setBudgetSheetOpen] = useState(false);
+  const [budgetSheetMonth, setBudgetSheetMonth] = useState<string>(() => getISTMonthKey());
   const [sheetUrl, setSheetUrl] = useState<string>(initialPersisted.sheetUrl);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(initialPersisted.lastSyncedAt);
   const [pendingQueue, setPendingQueue] = useState<PendingQueueItem[]>(initialPersisted.pendingQueue);
@@ -124,7 +147,8 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   const transactionsRef = useRef(transactions);
   const pendingQueueRef = useRef(pendingQueue);
   const pendingMutationsRef = useRef(pendingMutations);
-  const budgetRef = useRef(budget);
+  const budgetRef = useRef(legacyBudget);
+  const monthlyBudgetsRef = useRef(monthlyBudgets);
   const selectedMonthRef = useRef(selectedMonth);
   const syncInFlightRef = useRef<Promise<boolean> | null>(null);
   const queuedFollowUpSyncRef = useRef(false);
@@ -145,8 +169,12 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   }, [pendingMutations]);
 
   useEffect(() => {
-    budgetRef.current = budget;
-  }, [budget]);
+    budgetRef.current = legacyBudget;
+  }, [legacyBudget]);
+
+  useEffect(() => {
+    monthlyBudgetsRef.current = monthlyBudgets;
+  }, [monthlyBudgets]);
 
   useEffect(() => {
     selectedMonthRef.current = selectedMonth;
@@ -182,12 +210,25 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     setQuickAddDraft(null);
   }, []);
 
+  const openBudgetSheet = useCallback(
+    (monthKey?: string) => {
+      haptics.light();
+      setBudgetSheetMonth(monthKey ?? selectedMonthRef.current);
+      setBudgetSheetOpen(true);
+    },
+    []
+  );
+
+  const closeBudgetSheet = useCallback(() => {
+    setBudgetSheetOpen(false);
+  }, []);
+
   const openQuickAdd = useCallback((initialType: TransactionType = 'Expense') => {
     haptics.light();
     setEditingTransaction(null);
     setQuickAddDraft(null);
     setQuickAddScanning(false);
-    setQuickAddInitialType(initialType);
+    setQuickAddInitialType(FEATURES.INVESTMENTS ? initialType : 'Expense');
     setQuickAddOpen(true);
   }, []);
 
@@ -328,8 +369,18 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
 
           if (mutRes.latestBudget) {
             budgetRef.current = mutRes.latestBudget;
-            setBudget(mutRes.latestBudget);
+            setLegacyBudget(mutRes.latestBudget);
             saveBudgetConfig(mutRes.latestBudget);
+          }
+
+          if (mutRes.latestMonthlyBudgets && Object.keys(mutRes.latestMonthlyBudgets).length > 0) {
+            const nextMonthly = {
+              ...monthlyBudgetsRef.current,
+              ...mutRes.latestMonthlyBudgets,
+            };
+            monthlyBudgetsRef.current = nextMonthly;
+            setMonthlyBudgets(nextMonthly);
+            saveMonthlyBudgets(nextMonthly);
           }
 
           pendingMutationsRef.current = mutRes.remainingMutations;
@@ -373,8 +424,54 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
 
         if (!pendingMutationsRef.current.some((m) => m.action === 'update_budget')) {
           budgetRef.current = dashRes.data.budget;
-          setBudget(dashRes.data.budget);
+          setLegacyBudget(dashRes.data.budget);
           saveBudgetConfig(dashRes.data.budget);
+        }
+
+        const srvMonth = dashRes.data.month;
+        if (
+          !pendingMutationsRef.current.some(
+            (m) => m.action === 'set_monthly_budget' && m.month_key === srvMonth
+          )
+        ) {
+          const serverMonthly: MonthlyBudgetConfig =
+            dashRes.data.monthlyBudget ??
+            (dashRes.data.budgetConfigured && (dashRes.data.budget.totalAmount ?? dashRes.data.budget.monthlySalary) > 0
+              ? {
+                  month_key: srvMonth,
+                  is_configured: true,
+                  total_amount: roundMoney(
+                    dashRes.data.budget.totalAmount ?? dashRes.data.budget.monthlySalary
+                  ),
+                  spend_limit: roundMoney(
+                    dashRes.data.budget.spendLimit ??
+                      Math.max(
+                        0,
+                        (dashRes.data.budget.totalAmount ?? dashRes.data.budget.monthlySalary) -
+                          dashRes.data.budget.savingsTarget
+                      )
+                  ),
+                  savings_target: roundMoney(dashRes.data.budget.savingsTarget),
+                  categories: {
+                    'PG & Rent':
+                      dashRes.data.budget.categories.find((c) => c.key === 'PG & Rent')?.monthlyLimit ?? 0,
+                    'Mess & Food':
+                      dashRes.data.budget.categories.find((c) => c.key === 'Mess & Food')?.monthlyLimit ?? 0,
+                    'Daily & Travel':
+                      dashRes.data.budget.categories.find((c) => c.key === 'Daily & Travel')?.monthlyLimit ?? 0,
+                    'Essentials & Misc':
+                      dashRes.data.budget.categories.find((c) => c.key === 'Essentials & Misc')?.monthlyLimit ?? 0,
+                  },
+                }
+              : createEmptyMonthlyBudget(srvMonth));
+
+          const nextMonthly = {
+            ...monthlyBudgetsRef.current,
+            [srvMonth]: serverMonthly,
+          };
+          monthlyBudgetsRef.current = nextMonthly;
+          setMonthlyBudgets(nextMonthly);
+          saveMonthlyBudgets(nextMonthly);
         }
 
         if (dashRes.data.sheetUrl) {
@@ -433,21 +530,28 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       const createdAt = getISTTimestamp(now);
       const cleanAmount = roundMoney(input.amount);
       const cleanNote = input.note.trim().slice(0, 200);
-      const splitFields = normalizeSplitFields(
-        input.type,
-        cleanAmount,
-        input.split_total,
-        input.split_with,
-        input.split_status
-      );
+      const resolvedType: TransactionType = FEATURES.INVESTMENTS ? input.type : 'Expense';
+      const resolvedCategory =
+        !FEATURES.INVESTMENTS && input.category === 'Investments'
+          ? 'Essentials & Misc'
+          : input.category;
+      const splitFields = FEATURES.SPLITS
+        ? normalizeSplitFields(
+            resolvedType,
+            cleanAmount,
+            input.split_total,
+            input.split_with,
+            input.split_status
+          )
+        : { split_total: null, split_with: '', split_owed: 0, split_status: '' as SplitStatus };
 
       const newTxn: LocalTransaction = {
         txn_id: txnId,
         date,
         time,
         month_key: monthKey,
-        type: input.type,
-        category: input.category,
+        type: resolvedType,
+        category: resolvedCategory,
         amount: cleanAmount,
         note: cleanNote,
         payment_mode: input.payment_mode,
@@ -636,6 +740,11 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
         : input.time;
       const monthKey = input.date.slice(0, 7);
       const cleanAmount = roundMoney(input.amount);
+      const resolvedType: TransactionType = FEATURES.INVESTMENTS ? input.type : 'Expense';
+      const resolvedCategory =
+        !FEATURES.INVESTMENTS && input.category === 'Investments'
+          ? 'Essentials & Misc'
+          : input.category;
 
       const requestedSplitTotal =
         input.split_total !== undefined ? input.split_total : existing.split_total;
@@ -644,19 +753,26 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       const requestedSplitStatus =
         input.split_status !== undefined ? input.split_status : existing.split_status;
 
-      const splitFields = normalizeSplitFields(
-        input.type,
-        cleanAmount,
-        requestedSplitTotal,
-        requestedSplitWith,
-        requestedSplitStatus
-      );
+      const splitFields = FEATURES.SPLITS
+        ? normalizeSplitFields(
+            resolvedType,
+            cleanAmount,
+            requestedSplitTotal,
+            requestedSplitWith,
+            requestedSplitStatus
+          )
+        : {
+            split_total: existing.split_total ?? null,
+            split_with: existing.split_with ?? '',
+            split_owed: existing.split_owed ?? 0,
+            split_status: (existing.split_status ?? '') as SplitStatus,
+          };
 
       const updatedLocal: LocalTransaction = {
         ...existing,
-        type: input.type,
+        type: resolvedType,
         amount: cleanAmount,
-        category: input.category,
+        category: resolvedCategory,
         note: input.note.trim().slice(0, 200),
         payment_mode: input.payment_mode,
         date: input.date,
@@ -770,7 +886,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
 
       const nextBudget = applyBudgetUpdatesLocally(budgetRef.current, updates);
       budgetRef.current = nextBudget;
-      setBudget(nextBudget);
+      setLegacyBudget(nextBudget);
       saveBudgetConfig(nextBudget);
 
       haptics.success();
@@ -806,7 +922,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
             savePendingMutations(nextMut);
 
             budgetRef.current = res.data.summaryBudget;
-            setBudget(res.data.summaryBudget);
+            setLegacyBudget(res.data.summaryBudget);
             saveBudgetConfig(res.data.summaryBudget);
 
             const syncedTs = getISTTimestamp();
@@ -823,6 +939,136 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       }
     },
     [isCloudConfigured, reportSyncActivity, showToast]
+  );
+
+  const persistMonthlyBudgetMutation = useCallback(
+    (record: MonthlyBudgetConfig, toastTitle: string): void => {
+      const nextBudgets = {
+        ...monthlyBudgetsRef.current,
+        [record.month_key]: record,
+      };
+      monthlyBudgetsRef.current = nextBudgets;
+      setMonthlyBudgets(nextBudgets);
+      saveMonthlyBudgets(nextBudgets);
+
+      haptics.success();
+      setBudgetSheetOpen(false);
+
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      showToast({
+        title: toastTitle,
+        subtitle: !isCloudConfigured
+          ? 'Saved locally'
+          : isOnline
+            ? 'Syncing to Google Sheet'
+            : 'Queued offline',
+        tone: 'success',
+      });
+
+      if (!isCloudConfigured) return;
+
+      const coalesced = coalesceSetMonthlyBudget(
+        record,
+        pendingMutationsRef.current,
+        getISTTimestamp()
+      );
+      pendingMutationsRef.current = coalesced.nextMutations;
+      setPendingMutations(coalesced.nextMutations);
+      savePendingMutations(coalesced.nextMutations);
+
+      if (isOnline && !syncInFlightRef.current) {
+        const mutId = coalesced.mutationId;
+        const bodyPayload = record.is_configured
+          ? {
+              month_key: record.month_key,
+              is_configured: true,
+              total_amount: record.total_amount,
+              spend_limit: record.spend_limit,
+              savings_target: record.savings_target,
+              categories: record.categories,
+            }
+          : {
+              month_key: record.month_key,
+              is_configured: false,
+            };
+
+        void postAction<SetMonthlyBudgetResponse>('set_monthly_budget', bodyPayload).then((res) => {
+          if (res.ok) {
+            const nextMut = pendingMutationsRef.current.filter((m) => m.id !== mutId);
+            pendingMutationsRef.current = nextMut;
+            setPendingMutations(nextMut);
+            savePendingMutations(nextMut);
+
+            const syncedRecord = res.data.budgetConfigured
+              ? res.data.budget
+              : createEmptyMonthlyBudget(res.data.month_key);
+            const updatedMap = {
+              ...monthlyBudgetsRef.current,
+              [res.data.month_key]: syncedRecord,
+            };
+            monthlyBudgetsRef.current = updatedMap;
+            setMonthlyBudgets(updatedMap);
+            saveMonthlyBudgets(updatedMap);
+
+            const syncedTs = getISTTimestamp();
+            setLastSyncedAt(syncedTs);
+            saveLastSyncedAt(syncedTs);
+            reportSyncActivity('online', null);
+          } else {
+            reportSyncActivity(
+              typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error',
+              res.error
+            );
+          }
+        });
+      }
+    },
+    [isCloudConfigured, reportSyncActivity, showToast]
+  );
+
+  const setMonthlyBudget = useCallback(
+    (monthKey: string, input: SetMonthlyBudgetInput): void => {
+      const totalAmount = roundMoney(input.total_amount);
+      const spendLimit = roundMoney(Math.min(totalAmount, Math.max(0, input.spend_limit)));
+      const savingsTarget = roundMoney(
+        Math.max(0, Math.min(totalAmount, input.savings_target))
+      );
+
+      const cleanCats = {
+        'PG & Rent': 0,
+        'Mess & Food': 0,
+        'Daily & Travel': 0,
+        'Essentials & Misc': 0,
+      };
+      for (const catKey of MONTHLY_CATEGORY_KEYS) {
+        const rawVal = input.categories?.[catKey];
+        cleanCats[catKey] =
+          typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal >= 0
+            ? roundMoney(rawVal)
+            : 0;
+      }
+
+      const record: MonthlyBudgetConfig = {
+        month_key: monthKey,
+        is_configured: totalAmount > 0,
+        total_amount: totalAmount,
+        spend_limit: spendLimit,
+        savings_target: savingsTarget,
+        categories: cleanCats,
+        updated_at: getISTTimestamp(),
+      };
+
+      persistMonthlyBudgetMutation(record, `Saved budget for ${formatMonthYearLabel(monthKey)}`);
+    },
+    [persistMonthlyBudgetMutation]
+  );
+
+  const resetMonthlyBudget = useCallback(
+    (monthKey: string): void => {
+      const empty = createEmptyMonthlyBudget(monthKey);
+      persistMonthlyBudgetMutation(empty, `Reset budget for ${formatMonthYearLabel(monthKey)}`);
+    },
+    [persistMonthlyBudgetMutation]
   );
 
   const processPendingShareInbox = useCallback(async () => {
@@ -873,11 +1119,17 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
 
         if (apiRes.ok) {
           haptics.success();
-          setQuickAddInitialType(apiRes.data.type);
+          const parsedType: TransactionType = FEATURES.INVESTMENTS ? apiRes.data.type : 'Expense';
+          const parsedCategory =
+            !FEATURES.INVESTMENTS && apiRes.data.category === 'Investments'
+              ? 'Essentials & Misc'
+              : apiRes.data.category;
+          setQuickAddInitialType(parsedType);
           setQuickAddDraft({
             amount: apiRes.data.amount > 0 ? apiRes.data.amount : undefined,
-            type: apiRes.data.type,
-            category: apiRes.data.category,
+            type: parsedType,
+            direction: apiRes.data.direction,
+            category: parsedCategory,
             note: apiRes.data.note,
             date: apiRes.data.date,
             time: apiRes.data.time,
@@ -901,6 +1153,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
             setQuickAddDraft({
               amount: localParsed.amount,
               type: localParsed.type,
+              direction: localParsed.direction,
               category: localParsed.category,
               note: localParsed.note,
               date: localParsed.date ?? currentISTDate,
@@ -997,11 +1250,15 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       pendingQueueRef.current = clean.pendingQueue;
       pendingMutationsRef.current = clean.pendingMutations;
       budgetRef.current = clean.budget;
+      monthlyBudgetsRef.current = clean.monthlyBudgets;
       selectedMonthRef.current = istMonth;
       setCurrentMonth(istMonth);
       setSelectedMonth(istMonth);
       setTransactions(clean.transactions);
-      setBudget(clean.budget);
+      setLegacyBudget(clean.budget);
+      setMonthlyBudgets(clean.monthlyBudgets);
+      setBudgetSheetOpen(false);
+      setBudgetSheetMonth(istMonth);
       setSheetUrl(clean.sheetUrl);
       setLastSyncedAt(clean.lastSyncedAt);
       setPendingQueue(clean.pendingQueue);
@@ -1017,14 +1274,24 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('kharchos:vault-reset', handleVaultReset);
   }, [dismissToast]);
 
+  const budget = useMemo(
+    () => monthlyBudgetToBudgetConfig(monthlyBudgets[currentMonth]),
+    [monthlyBudgets, currentMonth]
+  );
+
+  const selectedBudget = useMemo(
+    () => monthlyBudgetToBudgetConfig(monthlyBudgets[selectedMonth]),
+    [monthlyBudgets, selectedMonth]
+  );
+
   const metrics = useMemo(
     () => computeDashboardMetrics(transactions, budget, currentMonth),
     [transactions, budget, currentMonth]
   );
 
   const selectedMetrics = useMemo(
-    () => computeDashboardMetrics(transactions, budget, selectedMonth),
-    [transactions, budget, selectedMonth]
+    () => computeDashboardMetrics(transactions, selectedBudget, selectedMonth),
+    [transactions, selectedBudget, selectedMonth]
   );
 
   return (
@@ -1035,6 +1302,14 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
         loadMonth,
         transactions,
         budget,
+        selectedBudget,
+        monthlyBudgets,
+        budgetSheetOpen,
+        budgetSheetMonth,
+        openBudgetSheet,
+        closeBudgetSheet,
+        setMonthlyBudget,
+        resetMonthlyBudget,
         sheetUrl,
         lastSyncedAt,
         pendingQueue,

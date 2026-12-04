@@ -4,6 +4,11 @@ export const CURRENCY_SYMBOL = '₹';
 export const DEFAULT_AUTO_LOCK_MS = 120000; // 2 minutes
 export const APP_VERSION = '2.0.0';
 
+export const FEATURES = {
+  INVESTMENTS: false,
+  SPLITS: false,
+} as const;
+
 export const PIN_LENGTH = 4;
 export const MAX_PIN_ATTEMPTS = 5;
 export const PIN_LOCKOUT_MS = 30000; // 30 seconds
@@ -36,6 +41,7 @@ export const STORAGE_KEYS = {
   PENDING_MUTATIONS: 'kharchos_pending_mutations',
   TRANSACTIONS: 'kharchos_transactions',
   BUDGET_CONFIG: 'kharchos_budget_config',
+  MONTHLY_BUDGETS: 'kharchos_monthly_budgets',
   SHEET_URL: 'kharchos_sheet_url',
   LAST_SYNCED_AT: 'kharchos_last_synced_at',
   QUICK_PRESETS: 'kharchos_quick_presets',

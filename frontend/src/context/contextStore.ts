@@ -8,6 +8,8 @@ import type {
   ConnectionMetadata,
   ConnectionStatus,
   LocalTransaction,
+  MonthlyBudgetConfig,
+  MonthlyCategoryKey,
   NavTab,
   PaymentMode,
   PendingMutationItem,
@@ -72,6 +74,7 @@ export interface SecurityContextValue {
 export interface QuickAddDraft {
   amount?: number;
   type?: TransactionType;
+  direction?: 'debit' | 'credit';
   category?: string;
   note?: string;
   date?: string;
@@ -79,6 +82,13 @@ export interface QuickAddDraft {
   payment_mode?: PaymentMode;
   confidence?: number;
   sourceLabel?: string;
+}
+
+export interface SetMonthlyBudgetInput {
+  total_amount: number;
+  spend_limit: number;
+  savings_target: number;
+  categories?: Partial<Record<MonthlyCategoryKey, number>>;
 }
 
 export interface AddTransactionInput {
@@ -114,6 +124,14 @@ export interface FinanceContextValue {
   loadMonth: (monthKey: string) => Promise<void>;
   transactions: LocalTransaction[];
   budget: BudgetConfig;
+  selectedBudget: BudgetConfig;
+  monthlyBudgets: Record<string, MonthlyBudgetConfig>;
+  budgetSheetOpen: boolean;
+  budgetSheetMonth: string;
+  openBudgetSheet: (monthKey?: string) => void;
+  closeBudgetSheet: () => void;
+  setMonthlyBudget: (monthKey: string, input: SetMonthlyBudgetInput) => void;
+  resetMonthlyBudget: (monthKey: string) => void;
   sheetUrl: string;
   lastSyncedAt: string | null;
   pendingQueue: PendingQueueItem[];

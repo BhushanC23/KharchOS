@@ -1,17 +1,24 @@
-import { STORAGE_KEYS } from '../config/appConfig';
+import { FEATURES, STORAGE_KEYS } from '../config/appConfig';
 import type {
   BatchSyncResponse,
   BudgetConfig,
   BudgetUpdateEntry,
   LocalTransaction,
+  MonthlyBudgetConfig,
   MutationOkResponse,
   PendingMutationItem,
   PendingQueueItem,
   QuickAddPreset,
+  SetMonthlyBudgetResponse,
   TransactionRecord,
   UpdateBudgetResponse,
 } from '../types/finance';
-import { compareTxnsNewestFirst, DEFAULT_BUDGET_CONFIG, roundMoney } from '../utils/financeCalc';
+import {
+  compareTxnsNewestFirst,
+  createEmptyMonthlyBudget,
+  DEFAULT_BUDGET_CONFIG,
+  roundMoney,
+} from '../utils/financeCalc';
 import { postAction, type ApiCredentials } from './api';
 
 const MAX_BATCH_CHUNK = 50;
@@ -62,20 +69,12 @@ export const DEFAULT_QUICK_PRESETS: readonly QuickAddPreset[] = [
     note: 'Snacks',
     payment_mode: 'UPI',
   },
-  {
-    id: 'preset-sip',
-    label: 'SIP ₹500',
-    amount: 500,
-    category: 'Investments',
-    type: 'Investment',
-    note: 'SIP',
-    payment_mode: 'UPI',
-  },
 ] as const;
 
 export interface PersistedFinanceState {
   transactions: LocalTransaction[];
   budget: BudgetConfig;
+  monthlyBudgets: Record<string, MonthlyBudgetConfig>;
   sheetUrl: string;
   lastSyncedAt: string | null;
   pendingQueue: PendingQueueItem[];
@@ -111,9 +110,19 @@ export function loadPersistedFinanceState(): PersistedFinanceState {
     typeof rawBudget.monthlySalary === 'number' &&
     typeof rawBudget.savingsTarget === 'number' &&
     Array.isArray(rawBudget.categories) &&
-    rawBudget.categories.length > 0
+    rawBudget.categories.length > 0 &&
+    rawBudget.budgetConfigured === true
       ? rawBudget
       : DEFAULT_BUDGET_CONFIG;
+
+  const rawMonthlyBudgets = readJsonStorage<Record<string, MonthlyBudgetConfig>>(
+    STORAGE_KEYS.MONTHLY_BUDGETS,
+    {}
+  );
+  const monthlyBudgets =
+    rawMonthlyBudgets && typeof rawMonthlyBudgets === 'object' && !Array.isArray(rawMonthlyBudgets)
+      ? rawMonthlyBudgets
+      : {};
 
   const rawQueue = readJsonStorage<PendingQueueItem[]>(STORAGE_KEYS.OFFLINE_QUEUE, []);
   const pendingQueue = Array.isArray(rawQueue) ? rawQueue : [];
@@ -122,10 +131,11 @@ export function loadPersistedFinanceState(): PersistedFinanceState {
   const pendingMutations = Array.isArray(rawMutations) ? rawMutations : [];
 
   const rawPresets = readJsonStorage<QuickAddPreset[]>(STORAGE_KEYS.QUICK_PRESETS, []);
+  const filteredPresets = Array.isArray(rawPresets)
+    ? (FEATURES.INVESTMENTS ? rawPresets : rawPresets.filter((p) => p.type !== 'Investment'))
+    : [];
   const quickPresets =
-    Array.isArray(rawPresets) && rawPresets.length > 0
-      ? rawPresets
-      : [...DEFAULT_QUICK_PRESETS];
+    filteredPresets.length > 0 ? filteredPresets : [...DEFAULT_QUICK_PRESETS];
 
   let sheetUrl = '';
   let lastSyncedAt: string | null = null;
@@ -139,6 +149,7 @@ export function loadPersistedFinanceState(): PersistedFinanceState {
   return {
     transactions,
     budget,
+    monthlyBudgets,
     sheetUrl,
     lastSyncedAt,
     pendingQueue,
@@ -153,6 +164,10 @@ export function saveTransactions(transactions: LocalTransaction[]): void {
 
 export function saveBudgetConfig(budget: BudgetConfig): void {
   writeJsonStorage(STORAGE_KEYS.BUDGET_CONFIG, budget);
+}
+
+export function saveMonthlyBudgets(budgets: Record<string, MonthlyBudgetConfig>): void {
+  writeJsonStorage(STORAGE_KEYS.MONTHLY_BUDGETS, budgets);
 }
 
 export function savePendingQueue(queue: PendingQueueItem[]): void {
@@ -433,6 +448,48 @@ export function coalesceUpdateBudget(
   };
 }
 
+export function coalesceSetMonthlyBudget(
+  monthlyBudget: MonthlyBudgetConfig,
+  pendingMutations: PendingMutationItem[],
+  queuedAt: string
+): {
+  nextMutations: PendingMutationItem[];
+  mutationId: string;
+} {
+  const existingIdx = pendingMutations.findIndex(
+    (m) => m.action === 'set_monthly_budget' && m.month_key === monthlyBudget.month_key
+  );
+  if (existingIdx !== -1) {
+    const existing = pendingMutations[existingIdx];
+    const nextMutations = [...pendingMutations];
+    nextMutations[existingIdx] = {
+      id: existing.id,
+      action: 'set_monthly_budget',
+      month_key: monthlyBudget.month_key,
+      payload: monthlyBudget,
+      queuedAt,
+      attempts: 0,
+    };
+    return { nextMutations, mutationId: existing.id };
+  }
+
+  const mutationId = generateTxnId();
+  return {
+    nextMutations: [
+      ...pendingMutations,
+      {
+        id: mutationId,
+        action: 'set_monthly_budget',
+        month_key: monthlyBudget.month_key,
+        payload: monthlyBudget,
+        queuedAt,
+        attempts: 0,
+      },
+    ],
+    mutationId,
+  };
+}
+
 /**
  * Reconciles server dashboard transactions for `serverMonth` with cached
  * multi-month local entries, unsynced adds, and pending edit/delete mutations.
@@ -595,6 +652,7 @@ export interface FlushMutationsResult {
   failedTxnIds: string[];
   remainingMutations: PendingMutationItem[];
   latestBudget?: BudgetConfig;
+  latestMonthlyBudgets?: Record<string, MonthlyBudgetConfig>;
   error?: string;
 }
 
@@ -614,6 +672,7 @@ export async function flushPendingMutations(
   const settledTxnIds: string[] = [];
   const failedTxnIds: string[] = [];
   let latestBudget: BudgetConfig | undefined;
+  const latestMonthlyBudgets: Record<string, MonthlyBudgetConfig> = {};
 
   for (let i = 0; i < mutations.length; i++) {
     const item = mutations[i];
@@ -641,6 +700,7 @@ export async function flushPendingMutations(
         failedTxnIds,
         remainingMutations: tail,
         latestBudget,
+        latestMonthlyBudgets,
         error: res.error,
       };
     }
@@ -667,6 +727,7 @@ export async function flushPendingMutations(
         failedTxnIds,
         remainingMutations: tail,
         latestBudget,
+        latestMonthlyBudgets,
         error: res.error,
       };
     }
@@ -693,6 +754,49 @@ export async function flushPendingMutations(
         failedTxnIds,
         remainingMutations: tail,
         latestBudget,
+        latestMonthlyBudgets,
+        error: res.error,
+      };
+    }
+
+    if (item.action === 'set_monthly_budget') {
+      const p = item.payload;
+      const res = await postAction<SetMonthlyBudgetResponse>(
+        'set_monthly_budget',
+        p.is_configured
+          ? {
+              month_key: p.month_key,
+              is_configured: true,
+              total_amount: p.total_amount,
+              spend_limit: p.spend_limit,
+              savings_target: p.savings_target,
+              categories: p.categories,
+            }
+          : {
+              month_key: p.month_key,
+              is_configured: false,
+            },
+        customCredentials
+      );
+      if (res.ok) {
+        latestMonthlyBudgets[res.data.month_key] = res.data.budgetConfigured
+          ? res.data.budget
+          : createEmptyMonthlyBudget(res.data.month_key);
+        continue;
+      }
+      if (res.code === 400 || res.code === 404) {
+        continue;
+      }
+      const tail = mutations.slice(i).map((m, idx) =>
+        idx === 0 ? { ...m, attempts: m.attempts + 1, lastError: res.error } : m
+      );
+      return {
+        ok: false,
+        settledTxnIds,
+        failedTxnIds,
+        remainingMutations: tail,
+        latestBudget,
+        latestMonthlyBudgets,
         error: res.error,
       };
     }
@@ -704,5 +808,6 @@ export async function flushPendingMutations(
     failedTxnIds,
     remainingMutations: [],
     latestBudget,
+    latestMonthlyBudgets,
   };
 }

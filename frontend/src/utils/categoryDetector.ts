@@ -1,3 +1,4 @@
+import { FEATURES } from '../config/appConfig';
 import type { TransactionType } from '../types/finance';
 
 export interface CategoryDetectionResult {
@@ -102,6 +103,13 @@ export function detectCategoryFromNote(note: string): CategoryDetectionResult | 
   for (const rule of PHRASE_RULES) {
     for (const kw of rule.keywords) {
       if (matchesKeyword(lower, kw)) {
+        if (!FEATURES.INVESTMENTS && rule.type === 'Investment') {
+          return {
+            category: 'Essentials & Misc',
+            type: 'Expense',
+            matchedKeyword: kw,
+          };
+        }
         return {
           category: rule.category,
           type: rule.type,
@@ -114,6 +122,13 @@ export function detectCategoryFromNote(note: string): CategoryDetectionResult | 
   for (const rule of KEYWORD_RULES) {
     for (const kw of rule.keywords) {
       if (matchesKeyword(lower, kw)) {
+        if (!FEATURES.INVESTMENTS && rule.type === 'Investment') {
+          return {
+            category: 'Essentials & Misc',
+            type: 'Expense',
+            matchedKeyword: kw,
+          };
+        }
         return {
           category: rule.category,
           type: rule.type,

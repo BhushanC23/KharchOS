@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, type PanInfo } from 'framer-motion';
 import {
+  AlertTriangle,
   Camera,
   Delete,
   MessageSquareText,
@@ -9,7 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { CURRENCY_SYMBOL } from '../../config/appConfig';
+import { CURRENCY_SYMBOL, FEATURES } from '../../config/appConfig';
 import { useFinance, type QuickAddDraft } from '../../context/contextStore';
 import { parseReceiptViaApi } from '../../services/aiClient';
 import type { PaymentMode, QuickAddPreset, TransactionType } from '../../types/finance';
@@ -25,7 +26,6 @@ import {
   parseVoiceTranscript,
   type SpeechRecognitionHandle,
 } from '../../utils/voiceParser';
-import { SplitBillSection } from './SplitBillSection';
 
 const MAX_AMOUNT = 10_000_000;
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
@@ -119,7 +119,9 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
     [expenseCategories, investmentCategories]
   );
 
-  const startType: TransactionType = initialDraft?.type ?? initialType;
+  const startType: TransactionType = FEATURES.INVESTMENTS
+    ? (initialDraft?.type ?? initialType)
+    : 'Expense';
 
   const [txnType, setTxnType] = useState<TransactionType>(startType);
   const [category, setCategory] = useState<string>(() =>
@@ -138,11 +140,14 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
   const [manualOverride, setManualOverride] = useState<boolean>(() => Boolean(initialDraft));
   const [autoDetectedKw, setAutoDetectedKw] = useState<string | null>(null);
 
-  // Phase 5 AI & Smart Input state
+  // Phase 5 / 5.1 AI & Smart Input state
   const [overrideDate, setOverrideDate] = useState<string | undefined>(() => initialDraft?.date);
   const [overrideTime, setOverrideTime] = useState<string | undefined>(() => initialDraft?.time);
   const [draftSourceLabel, setDraftSourceLabel] = useState<string | null>(
     () => initialDraft?.sourceLabel ?? null
+  );
+  const [creditWarning, setCreditWarning] = useState<boolean>(
+    () => initialDraft?.direction === 'credit'
   );
   const [localScanning, setLocalScanning] = useState<boolean>(false);
 
@@ -155,11 +160,6 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
   // Inline SMS paste state
   const [showSmsBox, setShowSmsBox] = useState<boolean>(false);
   const [smsText, setSmsText] = useState<string>('');
-
-  // Collapsible Split Bill state
-  const [splitEnabled, setSplitEnabled] = useState<boolean>(false);
-  const [splitTotalStr, setSplitTotalStr] = useState<string>('');
-  const [splitWith, setSplitWith] = useState<string>('');
 
   const isBusyScanning = quickAddScanning || localScanning;
 
@@ -179,12 +179,9 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
   }, []);
 
   const handleTypeSwitch = (nextType: TransactionType) => {
-    if (nextType === txnType) return;
+    if (!FEATURES.INVESTMENTS || nextType === txnType) return;
     haptics.light();
     setTxnType(nextType);
-    if (nextType === 'Investment') {
-      setSplitEnabled(false);
-    }
     setManualOverride(false);
     setAutoDetectedKw(null);
     setCategory(
@@ -222,11 +219,9 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
 
   const handlePresetTap = (preset: QuickAddPreset) => {
     haptics.light();
-    setTxnType(preset.type);
-    setCategory(preset.category);
-    if (preset.type === 'Investment') {
-      setSplitEnabled(false);
-    }
+    const resolvedType = FEATURES.INVESTMENTS ? preset.type : 'Expense';
+    setTxnType(resolvedType);
+    setCategory(resolvePoolCategory(resolvedType, preset.category));
     setAmountStr(String(preset.amount));
     setAmountBounceKey((k) => k + 1);
     setNote(preset.note);
@@ -234,6 +229,7 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
     setOverrideDate(undefined);
     setOverrideTime(undefined);
     setDraftSourceLabel(null);
+    setCreditWarning(false);
     setManualOverride(true);
     setAutoDetectedKw(null);
   };
@@ -270,12 +266,9 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
       }
 
       haptics.success();
-      const nextType = apiRes.data.type;
+      const nextType: TransactionType = FEATURES.INVESTMENTS ? apiRes.data.type : 'Expense';
       setTxnType(nextType);
       setCategory(resolvePoolCategory(nextType, apiRes.data.category));
-      if (nextType === 'Investment') {
-        setSplitEnabled(false);
-      }
       if (apiRes.data.amount > 0) {
         setAmountStr(String(apiRes.data.amount));
         setAmountBounceKey((k) => k + 1);
@@ -287,6 +280,7 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
       setManualOverride(true);
       setAutoDetectedKw(null);
       setDraftSourceLabel('AI Filled');
+      setCreditWarning(apiRes.data.direction === 'credit');
       showToast({
         title: 'Receipt scanned cleanly',
         subtitle: apiRes.data.merchant ? `Detected ${apiRes.data.merchant}` : 'Verify and tap Save',
@@ -330,11 +324,9 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
           setAmountStr(String(parsed.amount));
           setAmountBounceKey((k) => k + 1);
         }
-        setTxnType(parsed.type);
-        setCategory(resolvePoolCategory(parsed.type, parsed.category));
-        if (parsed.type === 'Investment') {
-          setSplitEnabled(false);
-        }
+        const nextType: TransactionType = FEATURES.INVESTMENTS ? parsed.type : 'Expense';
+        setTxnType(nextType);
+        setCategory(resolvePoolCategory(nextType, parsed.category));
         if (parsed.note) {
           setNote(parsed.note);
         }
@@ -400,12 +392,9 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
       }
 
       haptics.success();
-      const nextType = res.data.type;
+      const nextType: TransactionType = FEATURES.INVESTMENTS ? res.data.type : 'Expense';
       setTxnType(nextType);
       setCategory(resolvePoolCategory(nextType, res.data.category));
-      if (nextType === 'Investment') {
-        setSplitEnabled(false);
-      }
       if (res.data.amount && res.data.amount > 0) {
         setAmountStr(String(res.data.amount));
         setAmountBounceKey((k) => k + 1);
@@ -417,6 +406,7 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
       setManualOverride(true);
       setAutoDetectedKw(null);
       setDraftSourceLabel(res.data.source === 'ai-sms' ? 'AI Filled' : 'Auto-Parsed');
+      setCreditWarning(res.data.direction === 'credit');
       setShowSmsBox(false);
       setSmsText('');
       showToast({
@@ -447,32 +437,14 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
   const handleSave = useCallback(() => {
     if (!canSave) return;
 
-    let nextSplitTotal: number | null = null;
-    if (txnType === 'Expense' && splitEnabled && splitTotalStr.trim() !== '') {
-      const parsedSplit = Number(splitTotalStr);
-      if (!Number.isFinite(parsedSplit) || parsedSplit <= parsedAmount || parsedSplit > MAX_AMOUNT) {
-        haptics.error();
-        showToast({
-          title: 'Check split Total Paid',
-          subtitle: 'Total Paid must be greater than your personal share.',
-          tone: 'error',
-        });
-        return;
-      }
-      nextSplitTotal = parsedSplit;
-    }
-
     addTransaction({
       amount: parsedAmount,
-      type: txnType,
+      type: FEATURES.INVESTMENTS ? txnType : 'Expense',
       category,
       note,
       payment_mode: paymentMode,
       date: overrideDate,
       time: overrideTime,
-      split_total: nextSplitTotal,
-      split_with: nextSplitTotal ? splitWith : '',
-      split_status: nextSplitTotal ? 'Pending' : '',
     });
   }, [
     canSave,
@@ -484,10 +456,6 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
     paymentMode,
     overrideDate,
     overrideTime,
-    splitEnabled,
-    splitTotalStr,
-    splitWith,
-    showToast,
   ]);
 
   // Support desktop keyboard entry when not focused on text input.
@@ -533,27 +501,31 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
         <div className="w-10 h-1 rounded-full bg-ink-muted/35" />
       </div>
 
-        {/* Top row: Expense vs Investment toggle + Close */}
+        {/* Top row: Optional Expense vs Investment toggle + Close */}
         <div className="flex items-center justify-between gap-2">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-surface-elevated border border-subtle flex-1 max-w-[240px]">
-            {(['Expense', 'Investment'] as const).map((typeOption) => {
-              const active = txnType === typeOption;
-              return (
-                <button
-                  key={typeOption}
-                  type="button"
-                  onClick={() => handleTypeSwitch(typeOption)}
-                  className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-accent text-accent-ink'
-                      : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {typeOption}
-                </button>
-              );
-            })}
-          </div>
+          {FEATURES.INVESTMENTS ? (
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-surface-elevated border border-subtle flex-1 max-w-[240px]">
+              {(['Expense', 'Investment'] as const).map((typeOption) => {
+                const active = txnType === typeOption;
+                return (
+                  <button
+                    key={typeOption}
+                    type="button"
+                    onClick={() => handleTypeSwitch(typeOption)}
+                    className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-accent text-accent-ink'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {typeOption}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="text-sm font-bold text-ink">Quick Add Expense</span>
+          )}
 
           <button
             type="button"
@@ -633,6 +605,25 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
               <span>AI Scanning receipt details...</span>
             </div>
             <div className="w-14 h-2 rounded-full bg-accent/30" />
+          </div>
+        )}
+
+        {/* Credit / Refund Warning Banner */}
+        {creditWarning && !isBusyScanning && (
+          <div className="mt-2 rounded-2xl bg-warning/15 border border-warning/35 px-3 py-2 flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5" />
+              <p className="text-[11px] font-medium text-ink leading-snug">
+                Looks like money received or a refund — double-check before saving this as an expense.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCreditWarning(false)}
+              className="shrink-0 text-[11px] font-bold text-warning hover:opacity-80 cursor-pointer"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
@@ -792,30 +783,6 @@ function QuickAddSheetInner({ initialType, initialDraft, onClose }: QuickAddShee
             })}
           </div>
         </div>
-
-        {/* Collapsible Bill-Splitting Option (Expense only) */}
-        {txnType === 'Expense' && (
-          <div className="pb-2.5">
-            <SplitBillSection
-              enabled={splitEnabled}
-              onToggle={(nextEnabled) => {
-                setSplitEnabled(nextEnabled);
-                if (nextEnabled && !splitTotalStr && parsedAmount > 0) {
-                  setSplitTotalStr(String(parsedAmount));
-                }
-              }}
-              totalPaidStr={splitTotalStr}
-              onTotalPaidChange={setSplitTotalStr}
-              myShareAmount={parsedAmount > 0 ? parsedAmount : 0}
-              onMyShareChange={(share) => {
-                setAmountStr(share > 0 ? String(share) : '0');
-                setAmountBounceKey((k) => k + 1);
-              }}
-              splitWith={splitWith}
-              onSplitWithChange={setSplitWith}
-            />
-          </div>
-        )}
 
         {/* Custom Tactile 3x4 Numeric Keypad */}
         <div className="grid grid-cols-3 gap-2">
