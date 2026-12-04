@@ -74,7 +74,7 @@ export function monthlyBudgetToBudgetConfig(
     active: true,
   }));
 
-  if (fallbackCategories) {
+  if (Array.isArray(fallbackCategories)) {
     for (const cat of fallbackCategories) {
       if (!categories.some((c) => c.key === cat.key) && cat.type === 'Expense' && cat.active) {
         categories.push({ ...cat, monthlyLimit: 0 });
@@ -142,7 +142,8 @@ export function computeDashboardMetrics(
   let todaySpent = 0;
   let pendingRecoveriesTotal = 0;
 
-  for (const txn of transactions) {
+  const safeTransactions = Array.isArray(transactions) ? transactions : [];
+  for (const txn of safeTransactions) {
     if (txn.split_status === 'Pending' && (txn.split_owed ?? 0) > 0) {
       pendingRecoveriesTotal = roundMoney(pendingRecoveriesTotal + (txn.split_owed ?? 0));
     }
@@ -226,7 +227,8 @@ export function computeDashboardMetrics(
   const categoryBreakdown: ComputedCategoryBreakdownItem[] = [];
   const seen = new Set<string>();
 
-  for (const cat of budget.categories) {
+  const budgetCategories = Array.isArray(budget?.categories) ? budget.categories : [];
+  for (const cat of budgetCategories) {
     if (cat.type !== 'Expense' || !cat.active) continue;
     seen.add(cat.key);
     const spent = roundMoney(categorySpentMap[cat.key] ?? 0);

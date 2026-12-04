@@ -7,6 +7,7 @@ import type { MonthlyBudgetConfig, MonthlyCategoryKey } from '../../types/financ
 import {
   computeDashboardMetrics,
   createEmptyMonthlyBudget,
+  DEFAULT_BUDGET_CONFIG,
   MONTHLY_CATEGORY_KEYS,
   roundMoney,
 } from '../../utils/financeCalc';
@@ -441,7 +442,7 @@ export function MonthlyBudgetSheet() {
   );
 
   const alreadySpent = useMemo(() => {
-    const m = computeDashboardMetrics(transactions, createEmptyMonthlyBudget(budgetSheetMonth) as never, budgetSheetMonth);
+    const m = computeDashboardMetrics(transactions, DEFAULT_BUDGET_CONFIG, budgetSheetMonth);
     return m.summary.totalSpent;
   }, [transactions, budgetSheetMonth]);
 

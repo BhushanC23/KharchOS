@@ -452,16 +452,21 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
                       )
                   ),
                   savings_target: roundMoney(dashRes.data.budget.savingsTarget),
-                  categories: {
-                    'PG & Rent':
-                      dashRes.data.budget.categories.find((c) => c.key === 'PG & Rent')?.monthlyLimit ?? 0,
-                    'Mess & Food':
-                      dashRes.data.budget.categories.find((c) => c.key === 'Mess & Food')?.monthlyLimit ?? 0,
-                    'Daily & Travel':
-                      dashRes.data.budget.categories.find((c) => c.key === 'Daily & Travel')?.monthlyLimit ?? 0,
-                    'Essentials & Misc':
-                      dashRes.data.budget.categories.find((c) => c.key === 'Essentials & Misc')?.monthlyLimit ?? 0,
-                  },
+                  categories: (() => {
+                    const serverCats = Array.isArray(dashRes.data.budget?.categories)
+                      ? dashRes.data.budget.categories
+                      : [];
+                    return {
+                      'PG & Rent':
+                        serverCats.find((c) => c.key === 'PG & Rent')?.monthlyLimit ?? 0,
+                      'Mess & Food':
+                        serverCats.find((c) => c.key === 'Mess & Food')?.monthlyLimit ?? 0,
+                      'Daily & Travel':
+                        serverCats.find((c) => c.key === 'Daily & Travel')?.monthlyLimit ?? 0,
+                      'Essentials & Misc':
+                        serverCats.find((c) => c.key === 'Essentials & Misc')?.monthlyLimit ?? 0,
+                    };
+                  })(),
                 }
               : createEmptyMonthlyBudget(srvMonth));
 
