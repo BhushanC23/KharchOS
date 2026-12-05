@@ -17,6 +17,7 @@ import {
   RotateCcw,
   Shield,
   Smartphone,
+  Sparkles,
   Sun,
   X,
   AlertCircle,
@@ -30,6 +31,13 @@ import {
   PIN_LENGTH,
 } from '../config/appConfig';
 import { useApp, useFinance, useSecurity } from '../context/contextStore';
+import {
+  clearGeminiSettings,
+  getGeminiSettings,
+  saveGeminiSettings,
+  testGeminiConnection,
+} from '../services/aiClient';
+import { DEFAULT_GEMINI_MODEL } from '../shared/geminiShared';
 import { getLockoutRemainingMs, verifyPin } from '../services/auth';
 import type { TransactionType } from '../types/finance';
 import { downloadMonthCsv } from '../utils/csvExport';
@@ -109,6 +117,20 @@ export function SettingsPage() {
     message: string;
   } | null>(null);
 
+  // Direct Gemini AI key form state (on-device BYOK)
+  const initialGemini = useMemo(() => getGeminiSettings(), []);
+  const [savedGeminiKey, setSavedGeminiKey] = useState(initialGemini.apiKey);
+  const [geminiKeyInput, setGeminiKeyInput] = useState(initialGemini.apiKey);
+  const [geminiModelInput, setGeminiModelInput] = useState(
+    initialGemini.model || DEFAULT_GEMINI_MODEL
+  );
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [isTestingGemini, setIsTestingGemini] = useState(false);
+  const [geminiFeedback, setGeminiFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
   const cloudCardRef = useRef<HTMLElement | null>(null);
 
   // Security UI state
@@ -159,12 +181,74 @@ export function SettingsPage() {
         haptics.error();
         setCloudFeedback({
           type: 'error',
-          message: res.code === 401 ? '401 Unauthorized — check API Secret.' : res.error,
+          message:
+            res.code === 401
+              ? '401 Unauthorized — enter API_SECRET from Apps Script Script Properties (not the Web App deployment ID).'
+              : res.error,
         });
       }
     } finally {
       setIsTesting(false);
     }
+  };
+
+  const handleSaveAndTestGemini = async (e: FormEvent) => {
+    e.preventDefault();
+    haptics.light();
+    setGeminiFeedback(null);
+
+    const trimmedKey = geminiKeyInput.trim();
+    if (!trimmedKey) {
+      haptics.error();
+      setGeminiFeedback({
+        type: 'error',
+        message: 'Paste your Gemini API key first (or tap Clear to use server env).',
+      });
+      return;
+    }
+
+    setIsTestingGemini(true);
+    try {
+      const res = await testGeminiConnection(trimmedKey, geminiModelInput);
+      if (res.ok) {
+        const saved = saveGeminiSettings(trimmedKey, res.data.model);
+        setSavedGeminiKey(saved.apiKey);
+        setGeminiKeyInput(saved.apiKey);
+        setGeminiModelInput(saved.model);
+        haptics.success();
+        setGeminiFeedback({
+          type: 'success',
+          message: `Connected! Model "${saved.model}" saved on this device.`,
+        });
+        showToast({
+          title: 'Gemini AI connected',
+          subtitle: `Using ${saved.model} on device`,
+          tone: 'success',
+        });
+      } else {
+        haptics.error();
+        setGeminiFeedback({
+          type: 'error',
+          message: res.error,
+        });
+      }
+    } finally {
+      setIsTestingGemini(false);
+    }
+  };
+
+  const handleClearGemini = () => {
+    haptics.light();
+    clearGeminiSettings();
+    setSavedGeminiKey('');
+    setGeminiKeyInput('');
+    setGeminiModelInput(DEFAULT_GEMINI_MODEL);
+    setGeminiFeedback(null);
+    showToast({
+      title: 'Device Gemini key cleared',
+      subtitle: 'Reverted to server /api config',
+      tone: 'info',
+    });
   };
 
   const handleBiometricToggle = async () => {
@@ -476,6 +560,137 @@ export function SettingsPage() {
           <div className="mt-3 p-3 rounded-2xl bg-danger/12 border border-danger/25 text-xs text-danger flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{connectionMeta.lastError}</span>
+          </div>
+        )}
+      </section>
+
+      {/* 1.5 Direct Gemini AI Connection Card */}
+      <section className="rounded-3xl bento-card p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-2xl bg-accent/15 text-accent flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-ink">Gemini AI Key</h2>
+              <p className="text-[11px] text-ink-muted">
+                Direct scan, SMS parse &amp; insights (zero server setup)
+              </p>
+            </div>
+          </div>
+
+          {savedGeminiKey ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-accent/15 text-accent text-[11px] font-semibold shrink-0">
+              <CheckCircle2 className="w-3 h-3" />
+              On Device
+            </span>
+          ) : (
+            <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-subtle text-[11px] font-semibold text-ink-muted shrink-0">
+              Server Fallback
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={(e) => void handleSaveAndTestGemini(e)} className="mt-4 space-y-3">
+          <div>
+            <label
+              htmlFor="gemini-api-key-input"
+              className="block text-xs font-semibold text-ink-muted mb-1.5"
+            >
+              Gemini API Key
+            </label>
+            <div className="relative">
+              <input
+                id="gemini-api-key-input"
+                type={showGeminiKey ? 'text' : 'password'}
+                value={geminiKeyInput}
+                onChange={(e) => setGeminiKeyInput(e.target.value)}
+                placeholder="Paste your Google AI Studio / Gemini key"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full h-11 pl-3.5 pr-11 rounded-2xl bg-surface-elevated border border-subtle text-xs font-mono-nums text-ink placeholder:text-ink-muted/60 focus:outline-none focus:border-accent"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  setShowGeminiKey((s) => !s);
+                }}
+                aria-label={showGeminiKey ? 'Hide Gemini Key' : 'Show Gemini Key'}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer"
+              >
+                {showGeminiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="gemini-model-input"
+              className="block text-xs font-semibold text-ink-muted mb-1.5"
+            >
+              Gemini Model
+            </label>
+            <input
+              id="gemini-model-input"
+              type="text"
+              list="gemini-model-options"
+              value={geminiModelInput}
+              onChange={(e) => setGeminiModelInput(e.target.value)}
+              placeholder={DEFAULT_GEMINI_MODEL}
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full h-11 px-3.5 rounded-2xl bg-surface-elevated border border-subtle text-xs font-mono-nums text-ink placeholder:text-ink-muted/60 focus:outline-none focus:border-accent"
+            />
+            <datalist id="gemini-model-options">
+              <option value="gemini-3.5-flash-lite" />
+              <option value="gemini-2.5-flash-lite" />
+              <option value="gemini-3-flash-preview" />
+            </datalist>
+            <p className="mt-1 text-[11px] text-ink-muted">
+              Stored locally on this device only. Recommended: <span className="font-mono-nums text-ink">{DEFAULT_GEMINI_MODEL}</span>
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={isTestingGemini}
+              className="flex-1 py-3 px-4 rounded-2xl bg-accent text-accent-ink font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-60 cursor-pointer"
+            >
+              {isTestingGemini ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Testing Gemini...</span>
+                </>
+              ) : (
+                <span>Save &amp; Test Gemini Key</span>
+              )}
+            </button>
+
+            {savedGeminiKey && (
+              <button
+                type="button"
+                onClick={handleClearGemini}
+                className="py-3 px-3.5 rounded-2xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer shrink-0"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </form>
+
+        {geminiFeedback?.type === 'error' && (
+          <div className="mt-3 p-3 rounded-2xl bg-danger/12 border border-danger/25 text-xs text-danger flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{geminiFeedback.message}</span>
+          </div>
+        )}
+
+        {geminiFeedback?.type === 'success' && (
+          <div className="mt-3 p-3 rounded-2xl bg-accent/10 border border-accent/25 text-xs text-accent flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{geminiFeedback.message}</span>
           </div>
         )}
       </section>
