@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Fingerprint, Lock, ReceiptText } from 'lucide-react';
-import { APP_NAME, PIN_LENGTH, USER_NAME } from '../../config/appConfig';
-import { useSecurity } from '../../context/contextStore';
+import { APP_NAME, PIN_LENGTH } from '../../config/appConfig';
+import { useApp, useSecurity } from '../../context/contextStore';
 import { getLockoutRemainingMs } from '../../services/auth';
 import { peekSharedPayload } from '../../services/shareInbox';
 import { haptics } from '../../utils/haptics';
@@ -10,6 +10,7 @@ import { BrandLogo } from '../common/BrandLogo';
 import { PinPad } from './PinPad';
 
 export function LockScreen() {
+  const { userName } = useApp();
   const {
     biometricEnabled,
     unlockWithPin,
@@ -161,7 +162,7 @@ export function LockScreen() {
         </h1>
         <p className="mt-1 text-sm text-ink-muted flex items-center gap-1.5">
           <Lock className="w-3.5 h-3.5 text-accent" />
-          <span>Hi {USER_NAME}, verify to continue</span>
+          <span>Hi {userName}, verify to continue</span>
         </p>
 
         {hasPendingShare && (

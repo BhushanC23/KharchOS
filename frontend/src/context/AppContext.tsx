@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { STORAGE_KEYS } from '../config/appConfig';
+import { STORAGE_KEYS, USER_NAME } from '../config/appConfig';
 import {
   getApiCredentials,
   pingBackend,
@@ -58,6 +58,23 @@ function readInitialProfileAvatar(): string | null {
   }
 }
 
+function readInitialUserName(): string {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.USER_NAME)?.trim();
+    return saved || USER_NAME;
+  } catch {
+    return USER_NAME;
+  }
+}
+
+function readInitialUserSubtitle(): string {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.USER_SUBTITLE)?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
 function applyThemeToDom(theme: ThemeMode): void {
   const root = document.documentElement;
   root.setAttribute('data-theme', theme);
@@ -105,6 +122,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [isStandalonePwa, setIsStandalonePwa] = useState<boolean>(checkIsStandalone);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [profileAvatar, setProfileAvatar] = useState<string | null>(readInitialProfileAvatar);
+  const [userName, setUserName] = useState<string>(readInitialUserName);
+  const [userSubtitle, setUserSubtitle] = useState<string>(readInitialUserSubtitle);
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
   const startupPingDoneRef = useRef(false);
 
@@ -264,6 +283,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const updateUserProfile = useCallback((updates: { name: string; subtitle?: string }) => {
+    const cleanName = updates.name.trim().slice(0, 32) || USER_NAME;
+    const cleanSub = (updates.subtitle ?? '').trim().slice(0, 40);
+    setUserName(cleanName);
+    setUserSubtitle(cleanSub);
+    try {
+      localStorage.setItem(STORAGE_KEYS.USER_NAME, cleanName);
+      if (cleanSub) {
+        localStorage.setItem(STORAGE_KEYS.USER_SUBTITLE, cleanSub);
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.USER_SUBTITLE);
+      }
+    } catch {
+      // Ignore storage write errors cleanly
+    }
+  }, []);
+
   const promptInstallPwa = useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
     if (!deferredPrompt) return 'unavailable';
     haptics.light();
@@ -346,6 +382,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setHistoryCategoryFilter(null);
       setActiveTabState('home');
       setProfileAvatar(null);
+      setUserName(USER_NAME);
+      setUserSubtitle('');
       setProfileSheetOpen(false);
     };
     window.addEventListener('kharchos:vault-reset', handleVaultReset);
@@ -383,11 +421,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         canInstallPwa: deferredPrompt !== null,
         promptInstallPwa,
         profileAvatar,
+        userName,
+        userSubtitle,
         profileSheetOpen,
         openProfileSheet,
         closeProfileSheet,
         saveProfileAvatar,
         removeProfileAvatar,
+        updateUserProfile,
       }}
     >
       {children}

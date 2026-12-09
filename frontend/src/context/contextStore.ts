@@ -50,11 +50,14 @@ export interface AppContextValue {
   canInstallPwa: boolean;
   promptInstallPwa: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
   profileAvatar: string | null;
+  userName: string;
+  userSubtitle: string;
   profileSheetOpen: boolean;
   openProfileSheet: () => void;
   closeProfileSheet: () => void;
   saveProfileAvatar: (dataUrl: string) => void;
   removeProfileAvatar: () => void;
+  updateUserProfile: (updates: { name: string; subtitle?: string }) => void;
 }
 
 export interface SecurityContextValue {

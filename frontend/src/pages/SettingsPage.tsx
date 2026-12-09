@@ -30,7 +30,6 @@ import {
   CURRENCY_SYMBOL,
   FEATURES,
   PIN_LENGTH,
-  USER_NAME,
 } from '../config/appConfig';
 import { useApp, useFinance, useSecurity } from '../context/contextStore';
 import {
@@ -67,6 +66,8 @@ export function SettingsPage() {
     canInstallPwa,
     promptInstallPwa,
     profileAvatar,
+    userName,
+    userSubtitle,
     openProfileSheet,
   } = useApp();
 
@@ -439,23 +440,23 @@ export function SettingsPage() {
 
   const activePinValue =
     pinStage === 'current' ? currentPin : pinStage === 'next' ? nextPin : confirmPin;
-  const userInitial = getUserInitial(USER_NAME);
+  const userInitial = getUserInitial(userName);
 
   return (
     <div className="space-y-4">
-      {/* 0. Account Profile Photo Card */}
+      {/* 0. Account Profile Card */}
       <section className="rounded-3xl bento-card p-5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={openProfileSheet}
-            aria-label="Edit profile photo"
+            aria-label="Edit profile"
             className="relative w-14 h-14 rounded-full bg-surface-elevated border border-subtle overflow-hidden flex items-center justify-center text-lg font-extrabold text-accent shrink-0 cursor-pointer hover:border-accent/60 transition-colors"
           >
             {profileAvatar ? (
               <img
                 src={profileAvatar}
-                alt={USER_NAME}
+                alt={userName}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -467,9 +468,9 @@ export function SettingsPage() {
           </button>
 
           <div className="min-w-0">
-            <h2 className="text-sm font-bold text-ink truncate">{USER_NAME}</h2>
+            <h2 className="text-sm font-bold text-ink truncate">{userName}</h2>
             <p className="text-[11px] text-ink-muted truncate">
-              {profileAvatar ? 'Custom profile photo active' : 'Default initial avatar'}
+              {userSubtitle || (profileAvatar ? 'Custom profile photo active' : 'Tap to edit name & photo')}
             </p>
           </div>
         </div>
@@ -480,7 +481,7 @@ export function SettingsPage() {
           className="px-3.5 py-2 rounded-2xl bg-accent/15 border border-accent/30 text-accent text-xs font-bold flex items-center gap-1.5 shrink-0 hover:bg-accent/20 cursor-pointer"
         >
           <Camera className="w-3.5 h-3.5" />
-          <span>{profileAvatar ? 'Edit Photo' : 'Add Photo'}</span>
+          <span>Edit Profile</span>
         </button>
       </section>
 

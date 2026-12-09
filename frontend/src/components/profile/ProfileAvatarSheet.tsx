@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { AnimatePresence, motion, useDragControls } from 'framer-motion';
@@ -14,6 +15,7 @@ import {
   RotateCw,
   Trash2,
   Undo2,
+  User,
   X,
   ZoomIn,
   ZoomOut,
@@ -34,19 +36,25 @@ import {
   type LoadedAvatarSource,
 } from '../../utils/profileAvatar';
 
-const PREVIEW_DISPLAY_PX = 192;
+const PREVIEW_DISPLAY_PX = 168;
 
 interface SheetBodyProps {
   existingAvatar: string | null;
-  onSave: (dataUrl: string) => void;
-  onRemove: () => void;
+  initialName: string;
+  initialSubtitle: string;
+  onSaveAvatar: (dataUrl: string) => void;
+  onUpdateProfile: (updates: { name: string; subtitle?: string }) => void;
+  onRemoveAvatar: () => void;
   onClose: () => void;
 }
 
 function ProfileAvatarSheetInner({
   existingAvatar,
-  onSave,
-  onRemove,
+  initialName,
+  initialSubtitle,
+  onSaveAvatar,
+  onUpdateProfile,
+  onRemoveAvatar,
   onClose,
 }: SheetBodyProps) {
   const { showToast } = useFinance();
@@ -62,7 +70,10 @@ function ProfileAvatarSheetInner({
     startPanY: number;
   } | null>(null);
 
+  const [nameInput, setNameInput] = useState(initialName);
+  const [subtitleInput, setSubtitleInput] = useState(initialSubtitle);
   const [hasImage, setHasImage] = useState(Boolean(existingAvatar));
+  const [photoDirty, setPhotoDirty] = useState(false);
   const [sourceRevision, setSourceRevision] = useState(0);
   const [crop, setCrop] = useState<AvatarCropState>(DEFAULT_AVATAR_CROP);
   const [isLoading, setIsLoading] = useState(Boolean(existingAvatar));
@@ -70,7 +81,7 @@ function ProfileAvatarSheetInner({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const initial = getUserInitial(USER_NAME);
+  const liveInitial = getUserInitial(nameInput.trim() || initialName || USER_NAME);
 
   const replaceLoadedSource = async (input: Blob | string) => {
     setIsLoading(true);
@@ -82,6 +93,7 @@ function ProfileAvatarSheetInner({
       loadedSourceRef.current = decoded;
       setCrop(DEFAULT_AVATAR_CROP);
       setHasImage(true);
+      setPhotoDirty(true);
       setSourceRevision((r) => r + 1);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to load selected photo.');
@@ -102,6 +114,7 @@ function ProfileAvatarSheetInner({
           loadedSourceRef.current?.cleanup();
           loadedSourceRef.current = decoded;
           setHasImage(true);
+          setPhotoDirty(false);
           setSourceRevision((r) => r + 1);
           setIsLoading(false);
         })
@@ -167,6 +180,7 @@ function ProfileAvatarSheetInner({
     );
     const scaleToCanvas = AVATAR_EXPORT_SIZE / PREVIEW_DISPLAY_PX;
 
+    setPhotoDirty(true);
     setCrop((prev) => ({
       ...prev,
       panX:
@@ -191,6 +205,7 @@ function ProfileAvatarSheetInner({
 
   const handleRotate = () => {
     haptics.light();
+    setPhotoDirty(true);
     setCrop((prev) => ({
       ...prev,
       panX: 0,
@@ -201,32 +216,51 @@ function ProfileAvatarSheetInner({
 
   const handleResetCrop = () => {
     haptics.light();
+    setPhotoDirty(true);
     setCrop(DEFAULT_AVATAR_CROP);
   };
 
-  const handleSave = () => {
-    const loaded = loadedSourceRef.current;
-    if (!loaded || !hasImage || isSaving) return;
+  const handleSave = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (isSaving) return;
+    const trimmedName = nameInput.trim();
+    if (!trimmedName) {
+      haptics.error();
+      setErrorMsg('Display name is required.');
+      return;
+    }
+
     setIsSaving(true);
     setErrorMsg(null);
     try {
-      const dataUrl = exportCroppedAvatarDataUrl(
-        loaded.source,
-        loaded.width,
-        loaded.height,
-        crop
-      );
-      onSave(dataUrl);
+      onUpdateProfile({
+        name: trimmedName,
+        subtitle: subtitleInput.trim(),
+      });
+
+      let savedPhoto = false;
+      const loaded = loadedSourceRef.current;
+      if (hasImage && loaded && (photoDirty || !existingAvatar)) {
+        const dataUrl = exportCroppedAvatarDataUrl(
+          loaded.source,
+          loaded.width,
+          loaded.height,
+          crop
+        );
+        onSaveAvatar(dataUrl);
+        savedPhoto = true;
+      }
+
       haptics.success();
       showToast({
-        title: 'Profile photo updated',
-        subtitle: 'Saved locally on your device',
+        title: savedPhoto ? 'Profile & photo updated' : 'Profile updated',
+        subtitle: trimmedName,
         tone: 'success',
       });
       onClose();
     } catch (err) {
       haptics.error();
-      setErrorMsg(err instanceof Error ? err.message : 'Could not save profile photo.');
+      setErrorMsg(err instanceof Error ? err.message : 'Could not save profile.');
     } finally {
       setIsSaving(false);
     }
@@ -238,11 +272,11 @@ function ProfileAvatarSheetInner({
       setConfirmRemove(true);
       return;
     }
-    onRemove();
+    onRemoveAvatar();
     haptics.success();
     showToast({
       title: 'Profile photo removed',
-      subtitle: 'Switched back to default initial',
+      subtitle: 'Reverted avatar to initial letter',
       tone: 'info',
     });
     onClose();
@@ -268,7 +302,7 @@ function ProfileAvatarSheetInner({
       onClick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
-      aria-label="Edit Profile Photo"
+      aria-label="Edit Profile"
       className="w-full max-w-[430px] max-h-[92dvh] overflow-y-auto rounded-t-[28px] bg-surface border-t border-x border-subtle px-4 pt-2.5 pb-5 safe-bottom-dock shadow-2xl"
     >
       {/* Drag Handle */}
@@ -280,11 +314,11 @@ function ProfileAvatarSheetInner({
       </div>
 
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 pb-3">
+      <div className="flex items-center justify-between gap-2 pb-2">
         <div>
-          <h2 className="text-sm font-bold text-ink">Profile Photo</h2>
+          <h2 className="text-sm font-bold text-ink">Edit Profile</h2>
           <p className="text-[11px] text-ink-muted">
-            {hasImage ? 'Drag to adjust crop, zoom or rotate' : 'Add a circular avatar for your account'}
+            Update display name, tagline &amp; avatar photo
           </p>
         </div>
 
@@ -294,7 +328,7 @@ function ProfileAvatarSheetInner({
             haptics.light();
             onClose();
           }}
-          aria-label="Close Profile Photo Editor"
+          aria-label="Close Edit Profile"
           className="w-8 h-8 rounded-full bg-surface-elevated border border-subtle flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -309,189 +343,237 @@ function ProfileAvatarSheetInner({
         className="hidden"
       />
 
-      {/* Circular Interactive Crop Preview */}
-      <div className="flex flex-col items-center py-3">
-        <div className="relative w-48 h-48 rounded-full border-2 border-accent/60 bg-surface-elevated overflow-hidden flex items-center justify-center shadow-lg">
-          {hasImage ? (
-            <canvas
-              ref={canvasRef}
-              width={AVATAR_EXPORT_SIZE}
-              height={AVATAR_EXPORT_SIZE}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUpOrCancel}
-              onPointerCancel={handlePointerUpOrCancel}
-              className="w-full h-full touch-none cursor-grab active:cursor-grabbing select-none"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                haptics.light();
-                fileInputRef.current?.click();
-              }}
-              className="w-full h-full flex flex-col items-center justify-center gap-2 text-ink-muted hover:text-ink cursor-pointer"
-            >
-              <span className="w-16 h-16 rounded-full bg-accent/15 text-accent text-2xl font-extrabold flex items-center justify-center">
-                {initial}
-              </span>
-              <span className="text-xs font-semibold flex items-center gap-1 text-accent">
-                <Camera className="w-3.5 h-3.5" />
-                <span>Tap to choose photo</span>
-              </span>
-            </button>
-          )}
+      <form onSubmit={handleSave} className="space-y-3">
+        {/* Circular Interactive Crop Preview */}
+        <div className="flex flex-col items-center py-2">
+          <div className="relative w-[168px] h-[168px] rounded-full border-2 border-accent/60 bg-surface-elevated overflow-hidden flex items-center justify-center shadow-lg">
+            {hasImage ? (
+              <canvas
+                ref={canvasRef}
+                width={AVATAR_EXPORT_SIZE}
+                height={AVATAR_EXPORT_SIZE}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUpOrCancel}
+                onPointerCancel={handlePointerUpOrCancel}
+                className="w-full h-full touch-none cursor-grab active:cursor-grabbing select-none"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  fileInputRef.current?.click();
+                }}
+                className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-ink-muted hover:text-ink cursor-pointer"
+              >
+                <span className="w-14 h-14 rounded-full bg-accent/15 text-accent text-2xl font-extrabold flex items-center justify-center">
+                  {liveInitial}
+                </span>
+                <span className="text-xs font-semibold flex items-center gap-1 text-accent">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Add photo</span>
+                </span>
+              </button>
+            )}
 
-          {isLoading && (
-            <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
-              <Loader2 className="w-6 h-6 text-accent animate-spin" />
+            {isLoading && (
+              <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                <Loader2 className="w-6 h-6 text-accent animate-spin" />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Crop & Transform Controls (only shown when an image is loaded) */}
+        {hasImage && (
+          <div className="space-y-2">
+            <div className="rounded-2xl bg-surface-elevated border border-subtle px-3.5 py-2 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  setPhotoDirty(true);
+                  setCrop((prev) => ({
+                    ...prev,
+                    zoom: clamp(Math.round((prev.zoom - 0.15) * 100) / 100, 1, 3),
+                  }));
+                }}
+                aria-label="Zoom out"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer shrink-0"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+
+              <input
+                type="range"
+                min="1"
+                max="3"
+                step="0.02"
+                value={crop.zoom}
+                aria-label="Zoom profile photo"
+                onChange={(e) => {
+                  const nextZoom = clamp(Number(e.target.value) || 1, 1, 3);
+                  setPhotoDirty(true);
+                  setCrop((prev) => ({ ...prev, zoom: nextZoom }));
+                }}
+                className="flex-1 accent-[var(--accent-primary)] cursor-pointer"
+              />
+
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  setPhotoDirty(true);
+                  setCrop((prev) => ({
+                    ...prev,
+                    zoom: clamp(Math.round((prev.zoom + 0.15) * 100) / 100, 1, 3),
+                  }));
+                }}
+                aria-label="Zoom in"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer shrink-0"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+
+              <span className="text-[11px] font-mono-nums font-semibold text-ink-muted w-9 text-right shrink-0">
+                {crop.zoom.toFixed(1)}×
+              </span>
             </div>
-          )}
-        </div>
-      </div>
 
-      {/* Crop & Transform Controls (only shown when an image is loaded) */}
-      {hasImage && (
-        <div className="space-y-3 mt-1">
-          <div className="rounded-2xl bg-surface-elevated border border-subtle px-3.5 py-2.5 flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                haptics.light();
-                setCrop((prev) => ({
-                  ...prev,
-                  zoom: clamp(Math.round((prev.zoom - 0.15) * 100) / 100, 1, 3),
-                }));
-              }}
-              aria-label="Zoom out"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer shrink-0"
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.light();
+                  fileInputRef.current?.click();
+                }}
+                className="py-2 px-2 rounded-2xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer"
+              >
+                <ImagePlus className="w-3.5 h-3.5 text-accent" />
+                <span>Replace</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRotate}
+                className="py-2 px-2 rounded-2xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer"
+              >
+                <RotateCw className="w-3.5 h-3.5 text-accent" />
+                <span>Rotate</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetCrop}
+                className="py-2 px-2 rounded-2xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5 text-ink-muted" />
+                <span>Reset</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Name & Account Tagline Fields */}
+        <div className="space-y-2.5 pt-1">
+          <div>
+            <label
+              htmlFor="profile-name-input"
+              className="block text-xs font-semibold text-ink-muted mb-1"
             >
-              <ZoomOut className="w-4 h-4" />
-            </button>
+              Display Name
+            </label>
+            <div className="relative">
+              <User className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="profile-name-input"
+                type="text"
+                maxLength={32}
+                value={nameInput}
+                onChange={(e) => {
+                  setErrorMsg(null);
+                  setNameInput(e.target.value);
+                }}
+                placeholder="Your name (shown in greeting)"
+                className="w-full h-11 pl-10 pr-3.5 rounded-2xl bg-surface-elevated border border-subtle text-sm font-semibold text-ink placeholder:text-ink-muted/60 focus:outline-none focus:border-accent"
+              />
+            </div>
+          </div>
 
+          <div>
+            <label
+              htmlFor="profile-subtitle-input"
+              className="block text-xs font-semibold text-ink-muted mb-1"
+            >
+              Account Tagline / Note (Optional)
+            </label>
             <input
-              type="range"
-              min="1"
-              max="3"
-              step="0.02"
-              value={crop.zoom}
-              aria-label="Zoom profile photo"
-              onChange={(e) => {
-                const nextZoom = clamp(Number(e.target.value) || 1, 1, 3);
-                setCrop((prev) => ({ ...prev, zoom: nextZoom }));
-              }}
-              className="flex-1 accent-[var(--accent-primary)] cursor-pointer"
+              id="profile-subtitle-input"
+              type="text"
+              maxLength={40}
+              value={subtitleInput}
+              onChange={(e) => setSubtitleInput(e.target.value)}
+              placeholder="e.g. Pune • Daily Budget"
+              className="w-full h-10 px-3.5 rounded-2xl bg-surface-elevated border border-subtle text-xs text-ink placeholder:text-ink-muted/60 focus:outline-none focus:border-accent"
             />
-
-            <button
-              type="button"
-              onClick={() => {
-                haptics.light();
-                setCrop((prev) => ({
-                  ...prev,
-                  zoom: clamp(Math.round((prev.zoom + 0.15) * 100) / 100, 1, 3),
-                }));
-              }}
-              aria-label="Zoom in"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer shrink-0"
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
-
-            <span className="text-[11px] font-mono-nums font-semibold text-ink-muted w-9 text-right shrink-0">
-              {crop.zoom.toFixed(1)}×
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                haptics.light();
-                fileInputRef.current?.click();
-              }}
-              className="py-2.5 px-2 rounded-2xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer"
-            >
-              <ImagePlus className="w-3.5 h-3.5 text-accent" />
-              <span>Replace</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleRotate}
-              className="py-2.5 px-2 rounded-2xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer"
-            >
-              <RotateCw className="w-3.5 h-3.5 text-accent" />
-              <span>Rotate</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleResetCrop}
-              className="py-2.5 px-2 rounded-2xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer"
-            >
-              <Undo2 className="w-3.5 h-3.5 text-ink-muted" />
-              <span>Reset</span>
-            </button>
           </div>
         </div>
-      )}
 
-      {errorMsg && (
-        <p className="mt-3 text-xs font-medium text-danger text-center">{errorMsg}</p>
-      )}
+        {errorMsg && (
+          <p className="text-xs font-medium text-danger text-center">{errorMsg}</p>
+        )}
 
-      {/* Primary / Secondary Footer Actions */}
-      <div className="mt-4 space-y-2">
-        {hasImage ? (
+        {/* Save / Choose / Remove Actions */}
+        <div className="pt-1 space-y-2">
           <button
-            type="button"
+            type="submit"
             disabled={isLoading || isSaving}
-            onClick={handleSave}
             className="w-full py-3 px-4 rounded-2xl bg-accent text-accent-ink font-bold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-50 cursor-pointer"
           >
             {isSaving ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Saving Photo...</span>
+                <span>Saving Profile...</span>
               </>
             ) : (
               <>
                 <Check className="w-4 h-4" strokeWidth={2.5} />
-                <span>Save Profile Photo</span>
+                <span>Save Profile</span>
               </>
             )}
           </button>
-        ) : (
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={() => {
-              haptics.light();
-              fileInputRef.current?.click();
-            }}
-            className="w-full py-3 px-4 rounded-2xl bg-accent text-accent-ink font-bold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer"
-          >
-            <ImagePlus className="w-4 h-4" strokeWidth={2.3} />
-            <span>Choose Profile Photo</span>
-          </button>
-        )}
 
-        {existingAvatar && (
-          <button
-            type="button"
-            onClick={handleRemoveTap}
-            className={`w-full py-2.5 px-4 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
-              confirmRemove
-                ? 'bg-danger text-white border-danger'
-                : 'bg-surface-elevated border-subtle text-ink-muted hover:text-danger'
-            }`}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>{confirmRemove ? 'Confirm Remove Photo?' : 'Remove Profile Photo'}</span>
-          </button>
-        )}
-      </div>
+          {!hasImage && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.light();
+                fileInputRef.current?.click();
+              }}
+              className="w-full py-2.5 px-4 rounded-2xl bg-surface-elevated border border-subtle text-xs font-semibold text-ink flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer"
+            >
+              <ImagePlus className="w-3.5 h-3.5 text-accent" />
+              <span>Upload Profile Photo</span>
+            </button>
+          )}
+
+          {existingAvatar && (
+            <button
+              type="button"
+              onClick={handleRemoveTap}
+              className={`w-full py-2.5 px-4 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
+                confirmRemove
+                  ? 'bg-danger text-white border-danger'
+                  : 'bg-surface-elevated border-subtle text-ink-muted hover:text-danger'
+              }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{confirmRemove ? 'Confirm Remove Photo?' : 'Remove Profile Photo'}</span>
+            </button>
+          )}
+        </div>
+      </form>
     </motion.div>
   );
 }
@@ -501,7 +583,10 @@ export function ProfileAvatarSheet() {
     profileSheetOpen,
     closeProfileSheet,
     profileAvatar,
+    userName,
+    userSubtitle,
     saveProfileAvatar,
+    updateUserProfile,
     removeProfileAvatar,
   } = useApp();
 
@@ -518,10 +603,13 @@ export function ProfileAvatarSheet() {
           className="fixed inset-0 z-40 bg-black/70 backdrop-blur-xs flex items-end justify-center"
         >
           <ProfileAvatarSheetInner
-            key={profileAvatar ? 'has-avatar' : 'no-avatar'}
+            key={`${profileAvatar ? 'img' : 'none'}:${userName}:${userSubtitle}`}
             existingAvatar={profileAvatar}
-            onSave={saveProfileAvatar}
-            onRemove={removeProfileAvatar}
+            initialName={userName}
+            initialSubtitle={userSubtitle}
+            onSaveAvatar={saveProfileAvatar}
+            onUpdateProfile={updateUserProfile}
+            onRemoveAvatar={removeProfileAvatar}
             onClose={closeProfileSheet}
           />
         </motion.div>

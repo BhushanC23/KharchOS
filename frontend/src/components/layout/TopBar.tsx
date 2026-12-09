@@ -1,6 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Eye, EyeOff, Moon, Sun } from 'lucide-react';
-import { USER_NAME } from '../../config/appConfig';
 import { useApp, useFinance } from '../../context/contextStore';
 import { getCurrentMonthSubtitle, getUserInitial } from '../../utils/format';
 
@@ -14,12 +13,13 @@ export function TopBar() {
     connectionStatus,
     jumpToCloudSetup,
     profileAvatar,
+    userName,
     openProfileSheet,
   } = useApp();
 
   const { pendingCount, isSyncing, syncNow, showToast } = useFinance();
 
-  const initial = getUserInitial(USER_NAME);
+  const initial = getUserInitial(userName);
   const monthSubtitle = getCurrentMonthSubtitle();
 
   let pillLabel = 'Local';
@@ -87,7 +87,7 @@ export function TopBar() {
             {profileAvatar ? (
               <img
                 src={profileAvatar}
-                alt={USER_NAME}
+                alt={userName}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -96,7 +96,7 @@ export function TopBar() {
           </motion.button>
           <div className="min-w-0">
             <h1 className="text-[15px] font-bold tracking-tight text-ink truncate">
-              Hi {USER_NAME}
+              Hi {userName}
             </h1>
             <p className="text-[11px] font-medium text-ink-muted font-mono-nums">
               {monthSubtitle}

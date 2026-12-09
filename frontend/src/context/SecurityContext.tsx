@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { STORAGE_KEYS, USER_NAME } from '../config/appConfig';
+import { STORAGE_KEYS } from '../config/appConfig';
 import {
   disableBiometric,
   getSavedAutoLockMs,
@@ -22,9 +22,10 @@ import {
   type PinVerifyResult,
 } from '../services/auth';
 import { haptics } from '../utils/haptics';
-import { SecurityContext } from './contextStore';
+import { SecurityContext, useApp } from './contextStore';
 
 export function SecurityProvider({ children }: { children: ReactNode }) {
+  const { userName } = useApp();
   const [isConfigured, setIsConfigured] = useState<boolean>(isVaultConfigured);
   const [isLocked, setIsLocked] = useState<boolean>(isVaultConfigured);
   const [biometricSupported, setBiometricSupported] = useState<boolean>(false);
@@ -110,7 +111,7 @@ export function SecurityProvider({ children }: { children: ReactNode }) {
       if (wantBiometric) {
         suppressAutoLockRef.current = true;
         try {
-          const bioRes = await registerBiometric(USER_NAME);
+          const bioRes = await registerBiometric(userName);
           if (bioRes.ok) {
             setBiometricEnabled(true);
           } else {
@@ -129,7 +130,7 @@ export function SecurityProvider({ children }: { children: ReactNode }) {
       haptics.success();
       return { ok: true, biometricError };
     },
-    []
+    [userName]
   );
 
   const unlockWithPin = useCallback(async (pin: string): Promise<PinVerifyResult> => {
@@ -164,7 +165,7 @@ export function SecurityProvider({ children }: { children: ReactNode }) {
   const enableBiometricUnlock = useCallback(async (): Promise<BiometricResult> => {
     suppressAutoLockRef.current = true;
     try {
-      const res = await registerBiometric(USER_NAME);
+      const res = await registerBiometric(userName);
       if (res.ok) {
         setBiometricEnabled(true);
         haptics.success();
@@ -177,7 +178,7 @@ export function SecurityProvider({ children }: { children: ReactNode }) {
         suppressAutoLockRef.current = false;
       }, 500);
     }
-  }, []);
+  }, [userName]);
 
   const disableBiometricUnlock = useCallback(() => {
     disableBiometric();
