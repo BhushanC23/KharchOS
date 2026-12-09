@@ -3,6 +3,7 @@ import { MonthlyBudgetSheet } from './components/budget/MonthlyBudgetSheet';
 import { Toast } from './components/common/Toast';
 import { BottomNav } from './components/layout/BottomNav';
 import { TopBar } from './components/layout/TopBar';
+import { WelcomeOnboardingScreen } from './components/onboarding/WelcomeOnboardingScreen';
 import { ProfileAvatarSheet } from './components/profile/ProfileAvatarSheet';
 import { IosInstallSheet } from './components/pwa/IosInstallSheet';
 import { LockScreen } from './components/security/LockScreen';
@@ -20,7 +21,7 @@ import { SettingsPage } from './pages/SettingsPage';
 
 function AppShell() {
   const { isConfigured, isLocked } = useSecurity();
-  const { activeTab } = useApp();
+  const { activeTab, needsProfileSetup } = useApp();
 
   if (!isConfigured) {
     return <SetupVaultScreen />;
@@ -28,6 +29,10 @@ function AppShell() {
 
   if (isLocked) {
     return <LockScreen />;
+  }
+
+  if (needsProfileSetup) {
+    return <WelcomeOnboardingScreen />;
   }
 
   return (

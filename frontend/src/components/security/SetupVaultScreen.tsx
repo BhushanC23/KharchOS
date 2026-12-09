@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, Fingerprint, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Fingerprint, ShieldCheck, Sparkles, UserPlus, Wallet } from 'lucide-react';
 import { APP_NAME, PIN_LENGTH } from '../../config/appConfig';
-import { useSecurity } from '../../context/contextStore';
+import { useApp, useFinance, useSecurity, type SetMonthlyBudgetInput } from '../../context/contextStore';
 import { haptics } from '../../utils/haptics';
 import { BrandLogo } from '../common/BrandLogo';
+import { BudgetStepCard } from '../onboarding/BudgetStepCard';
+import { ProfileStepCard, type ProfileStepResult } from '../onboarding/ProfileStepCard';
 import { PinPad } from './PinPad';
 
-type SetupStep = 'enter' | 'confirm' | 'biometric';
+type SetupStep = 'profile' | 'budget' | 'enter' | 'confirm' | 'biometric';
 
 export function SetupVaultScreen() {
+  const { updateUserProfile, saveProfileAvatar, removeProfileAvatar } = useApp();
+  const { currentMonth, setMonthlyBudget } = useFinance();
   const { biometricSupported, completeVaultSetup } = useSecurity();
 
-  const [step, setStep] = useState<SetupStep>('enter');
+  const [step, setStep] = useState<SetupStep>('profile');
+  const [profileDraft, setProfileDraft] = useState<ProfileStepResult>({
+    name: '',
+    subtitle: '',
+    avatarDataUrl: null,
+  });
   const [firstPin, setFirstPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -26,7 +35,6 @@ export function SetupVaultScreen() {
       try {
         const res = await completeVaultSetup(pinToSave, enableBio);
         if (enableBio && res.biometricError) {
-          // Vault is already saved; if user cancelled biometrics, surface notice only if staying.
           setErrorMsg(res.biometricError);
         }
       } catch (err) {
@@ -38,7 +46,7 @@ export function SetupVaultScreen() {
     [completeVaultSetup]
   );
 
-  // Auto-advance from Step 1 -> Step 2 when 4 digits entered.
+  // Auto-advance from Step 1 PIN -> Step 2 Confirm PIN when 4 digits entered.
   useEffect(() => {
     if (step === 'enter' && firstPin.length === PIN_LENGTH) {
       const timer = window.setTimeout(() => {
@@ -49,7 +57,7 @@ export function SetupVaultScreen() {
     }
   }, [step, firstPin]);
 
-  // Auto-validate Step 2 -> Step 3 (or finish if no biometrics).
+  // Auto-validate Confirm PIN -> Biometrics (or finish setup if biometrics unavailable).
   useEffect(() => {
     if (step !== 'confirm' || confirmPin.length !== PIN_LENGTH) return;
 
@@ -95,49 +103,130 @@ export function SetupVaultScreen() {
     }
   }, [step]);
 
+  const handleProfileComplete = (result: ProfileStepResult) => {
+    setProfileDraft(result);
+    updateUserProfile({ name: result.name, subtitle: result.subtitle });
+    if (result.avatarDataUrl) {
+      saveProfileAvatar(result.avatarDataUrl);
+    } else {
+      removeProfileAvatar();
+    }
+    setStep('budget');
+  };
+
+  const handleBudgetComplete = (budgetInput: SetMonthlyBudgetInput) => {
+    setMonthlyBudget(currentMonth, budgetInput);
+    setStep('enter');
+  };
+
+  const handleBudgetSkip = () => {
+    setStep('enter');
+  };
+
+  const orderedSteps: SetupStep[] = [
+    'profile',
+    'budget',
+    'enter',
+    'confirm',
+    ...(biometricSupported ? (['biometric'] as const) : []),
+  ];
+
   return (
-    <div className="min-h-[100dvh] w-full max-w-[430px] mx-auto bg-canvas text-ink flex flex-col justify-between px-6 py-8 safe-top safe-bottom-dock">
+    <div className="min-h-[100dvh] w-full max-w-[430px] mx-auto bg-canvas text-ink flex flex-col justify-between px-5 py-7 safe-top safe-bottom-dock">
       {/* Header */}
-      <div className="flex flex-col items-center text-center pt-4">
-        <BrandLogo size={56} />
-        <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-subtle text-xs font-medium text-ink-muted">
-          <ShieldCheck className="w-3.5 h-3.5 text-accent" />
-          <span>Local Security Setup</span>
+      <div className="flex flex-col items-center text-center pt-2">
+        <BrandLogo size={52} />
+
+        <div className="mt-3.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-subtle text-xs font-medium text-ink-muted">
+          {step === 'profile' && <UserPlus className="w-3.5 h-3.5 text-accent" />}
+          {step === 'budget' && <Wallet className="w-3.5 h-3.5 text-accent" />}
+          {(step === 'enter' || step === 'confirm' || step === 'biometric') && (
+            <ShieldCheck className="w-3.5 h-3.5 text-accent" />
+          )}
+          <span>
+            {step === 'profile' && 'Step 1 • Personalize Your Account'}
+            {step === 'budget' && 'Step 2 • Set Monthly Funds'}
+            {(step === 'enter' || step === 'confirm' || step === 'biometric') &&
+              'Step 3 • App Security Vault'}
+          </span>
         </div>
 
-        <h1 className="mt-4 text-2xl font-bold tracking-tight">
-          {step === 'enter' && `Secure ${APP_NAME}`}
+        <h1 className="mt-3 text-xl font-bold tracking-tight">
+          {step === 'profile' && `Welcome to ${APP_NAME}`}
+          {step === 'budget' &&
+            `Add Budget${profileDraft.name ? `, ${profileDraft.name.split(' ')[0]}` : ''}`}
+          {step === 'enter' && 'Create 4-Digit PIN'}
           {step === 'confirm' && 'Confirm Your PIN'}
           {step === 'biometric' && 'Enable Fingerprint Unlock'}
         </h1>
 
-        <p className="mt-1.5 text-sm text-ink-muted max-w-[280px]">
+        <p className="mt-1 text-xs sm:text-sm text-ink-muted max-w-[300px]">
+          {step === 'profile' &&
+            'Set up your name and optional avatar so this tracker is tailored just for you.'}
+          {step === 'budget' &&
+            'Enter the money you want to manage this month — expenses track against it automatically.'}
           {step === 'enter' &&
             'Create a 4-digit PIN. It is salted and SHA-256 hashed locally on this device.'}
           {step === 'confirm' && 'Re-enter your 4-digit PIN to lock in your vault.'}
           {step === 'biometric' &&
-            'Use your phone fingerprint or device biometrics for instant 1-tap unlock.'}
+            'Use your phone fingerprint or Face ID for instant 1-tap unlock.'}
         </p>
 
-        {/* Step indicator */}
-        <div className="flex items-center gap-2 mt-5">
-          {(['enter', 'confirm', ...(biometricSupported ? ['biometric'] : [])] as SetupStep[]).map(
-            (s) => (
-              <span
-                key={s}
-                className={`h-1.5 rounded-full transition-all duration-200 ${
-                  s === step ? 'w-6 bg-accent' : 'w-2 bg-surface-elevated'
-                }`}
-              />
-            )
-          )}
+        {/* Step progress dots */}
+        <div className="flex items-center gap-2 mt-4">
+          {orderedSteps.map((s) => (
+            <span
+              key={s}
+              className={`h-1.5 rounded-full transition-all duration-200 ${
+                s === step ? 'w-6 bg-accent' : 'w-2 bg-surface-elevated'
+              }`}
+            />
+          ))}
         </div>
       </div>
 
       {/* Interactive body */}
       <div className="flex-1 flex flex-col items-center justify-center py-4">
         <AnimatePresence mode="wait">
-          {step !== 'biometric' ? (
+          {step === 'profile' && (
+            <motion.div
+              key="profile"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.18 }}
+              className="w-full"
+            >
+              <ProfileStepCard
+                initialName={profileDraft.name}
+                initialSubtitle={profileDraft.subtitle}
+                initialAvatar={profileDraft.avatarDataUrl}
+                submitLabel="Continue to Budget"
+                onComplete={handleProfileComplete}
+              />
+            </motion.div>
+          )}
+
+          {step === 'budget' && (
+            <motion.div
+              key="budget"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.18 }}
+              className="w-full"
+            >
+              <BudgetStepCard
+                monthKey={currentMonth}
+                submitLabel="Continue to Security PIN"
+                onComplete={handleBudgetComplete}
+                onSkip={handleBudgetSkip}
+                onBack={() => setStep('profile')}
+              />
+            </motion.div>
+          )}
+
+          {(step === 'enter' || step === 'confirm') && (
             <motion.div
               key={step}
               initial={{ opacity: 0, y: 8 }}
@@ -151,7 +240,7 @@ export function SetupVaultScreen() {
                   <span className="text-xs font-medium text-danger">{errorMsg}</span>
                 ) : (
                   <span className="text-xs text-ink-muted">
-                    {step === 'enter' ? 'Step 1 of 2' : 'Step 2 of 2'}
+                    {step === 'enter' ? 'Enter 4 digits' : 'Re-enter 4 digits to confirm'}
                   </span>
                 )}
               </div>
@@ -163,26 +252,31 @@ export function SetupVaultScreen() {
                 onDigit={handleDigit}
                 onBackspace={handleBackspace}
                 leftAccessory={
-                  step === 'confirm' ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptics.light();
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.light();
+                      setErrorMsg(null);
+                      if (step === 'confirm') {
                         setConfirmPin('');
                         setFirstPin('');
-                        setErrorMsg(null);
                         setStep('enter');
-                      }}
-                      aria-label="Go back to Step 1"
-                      className="h-[68px] w-[68px] rounded-full flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-elevated cursor-pointer"
-                    >
-                      <ArrowLeft className="w-5 h-5" />
-                    </button>
-                  ) : null
+                      } else {
+                        setFirstPin('');
+                        setStep('budget');
+                      }
+                    }}
+                    aria-label="Go back"
+                    className="h-[68px] w-[68px] rounded-full flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-elevated cursor-pointer"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
                 }
               />
             </motion.div>
-          ) : (
+          )}
+
+          {step === 'biometric' && (
             <motion.div
               key="biometric"
               initial={{ opacity: 0, scale: 0.96 }}
@@ -219,15 +313,16 @@ export function SetupVaultScreen() {
                 onClick={() => void finalizeSetup(firstPin, false)}
                 className="mt-3 w-full py-3 px-4 rounded-2xl text-sm font-medium text-ink-muted hover:text-ink hover:bg-surface-elevated transition-colors cursor-pointer"
               >
-                Skip for now
+                Skip &amp; Open {APP_NAME}
               </button>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
 
-      <p className="text-center text-[11px] text-ink-muted/80">
-        Zero raw PINs stored. All cloud data syncs only with your Google Sheet.
+      <p className="text-center text-[11px] text-ink-muted/80 flex items-center justify-center gap-1">
+        <Sparkles className="w-3 h-3 text-accent shrink-0" />
+        <span>Your data stays private on your device &amp; personal Google Sheet.</span>
       </p>
     </div>
   );

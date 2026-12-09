@@ -514,7 +514,7 @@ function ProfileAvatarSheetInner({
               maxLength={40}
               value={subtitleInput}
               onChange={(e) => setSubtitleInput(e.target.value)}
-              placeholder="e.g. Pune • Daily Budget"
+              placeholder="e.g. Personal Monthly Budget"
               className="w-full h-10 px-3.5 rounded-2xl bg-surface-elevated border border-subtle text-xs text-ink placeholder:text-ink-muted/60 focus:outline-none focus:border-accent"
             />
           </div>

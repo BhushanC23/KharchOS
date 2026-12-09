@@ -10,7 +10,7 @@ import { BrandLogo } from '../common/BrandLogo';
 import { PinPad } from './PinPad';
 
 export function LockScreen() {
-  const { userName } = useApp();
+  const { userName, needsProfileSetup } = useApp();
   const {
     biometricEnabled,
     unlockWithPin,
@@ -162,7 +162,11 @@ export function LockScreen() {
         </h1>
         <p className="mt-1 text-sm text-ink-muted flex items-center gap-1.5">
           <Lock className="w-3.5 h-3.5 text-accent" />
-          <span>Hi {userName}, verify to continue</span>
+          <span>
+            {needsProfileSetup
+              ? 'Verify to set up your profile'
+              : `Hi ${userName}, verify to continue`}
+          </span>
         </p>
 
         {hasPendingShare && (

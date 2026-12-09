@@ -1,5 +1,5 @@
 export const APP_NAME = 'KharchOS';
-export const USER_NAME = 'Bhushan';
+export const USER_NAME = 'Friend';
 export const CURRENCY_SYMBOL = '₹';
 export const DEFAULT_AUTO_LOCK_MS = 120000; // 2 minutes
 export const APP_VERSION = '2.0.0';

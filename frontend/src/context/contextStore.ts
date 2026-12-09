@@ -60,6 +60,7 @@ export interface AppContextValue {
   profileAvatar: string | null;
   userName: string;
   userSubtitle: string;
+  needsProfileSetup: boolean;
   profileSheetOpen: boolean;
   openProfileSheet: () => void;
   closeProfileSheet: () => void;

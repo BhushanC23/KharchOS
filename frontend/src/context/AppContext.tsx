@@ -84,6 +84,14 @@ function readInitialIosDismissed(): boolean {
   }
 }
 
+function hasSavedProfileName(): boolean {
+  try {
+    return Boolean(localStorage.getItem(STORAGE_KEYS.USER_NAME)?.trim());
+  } catch {
+    return false;
+  }
+}
+
 function applyThemeToDom(theme: ThemeMode): void {
   const root = document.documentElement;
   root.setAttribute('data-theme', theme);
@@ -136,6 +144,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [profileAvatar, setProfileAvatar] = useState<string | null>(readInitialProfileAvatar);
   const [userName, setUserName] = useState<string>(readInitialUserName);
   const [userSubtitle, setUserSubtitle] = useState<string>(readInitialUserSubtitle);
+  const [needsProfileSetup, setNeedsProfileSetup] = useState<boolean>(() => !hasSavedProfileName());
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
   const startupPingDoneRef = useRef(false);
 
@@ -300,6 +309,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const cleanSub = (updates.subtitle ?? '').trim().slice(0, 40);
     setUserName(cleanName);
     setUserSubtitle(cleanSub);
+    setNeedsProfileSetup(false);
     try {
       localStorage.setItem(STORAGE_KEYS.USER_NAME, cleanName);
       if (cleanSub) {
@@ -415,6 +425,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setProfileAvatar(null);
       setUserName(USER_NAME);
       setUserSubtitle('');
+      setNeedsProfileSetup(true);
       setProfileSheetOpen(false);
       setIosBannerDismissed(false);
       setIosInstallSheetOpen(false);
@@ -463,6 +474,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         profileAvatar,
         userName,
         userSubtitle,
+        needsProfileSetup,
         profileSheetOpen,
         openProfileSheet,
         closeProfileSheet,

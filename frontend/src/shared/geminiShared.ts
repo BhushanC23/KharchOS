@@ -431,7 +431,7 @@ export function prepareAiInsightsPrompt(input: unknown): AiServiceResult<Prepare
   };
 
   const systemInstruction = [
-    'You are an intelligent, practical financial coach for a young IT professional / intern living in Pune managing an INR monthly budget.',
+    'You are an intelligent, practical financial coach for an individual managing a personal INR monthly budget.',
     'Keep insights sharp, specific to the numbers provided, encouraging yet realistic, and never preachy.',
     'Return ONLY a JSON object with exact schema:',
     '{ "headline": string, "healthScore": number (0-100 integer), "projectedMonthEndSpend": number, "insights": [ { "title": string, "detail": string, "tone": "positive"|"warning"|"tip" } ] }',
