@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { ArrowRight, Flame, Layers, Plus, SlidersHorizontal } from 'lucide-react';
 import { AnimatedAmount } from '../components/common/AnimatedAmount';
 import { Amount } from '../components/common/Amount';
+import { IosInstallBanner } from '../components/pwa/IosInstallBanner';
 import { TransactionRow } from '../components/transactions/TransactionRow';
 import { FEATURES } from '../config/appConfig';
 import { useApp, useFinance } from '../context/contextStore';
@@ -146,6 +147,9 @@ export function HomePage() {
           </div>
         </section>
       )}
+
+      {/* Optional iOS Safari Home Screen Install Banner (hidden on Android/Desktop/Standalone) */}
+      <IosInstallBanner />
 
       {/* 2. Middle 2-Card Bento Row */}
       <div className="grid grid-cols-2 gap-3">

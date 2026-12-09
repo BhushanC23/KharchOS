@@ -4,6 +4,7 @@ import { Toast } from './components/common/Toast';
 import { BottomNav } from './components/layout/BottomNav';
 import { TopBar } from './components/layout/TopBar';
 import { ProfileAvatarSheet } from './components/profile/ProfileAvatarSheet';
+import { IosInstallSheet } from './components/pwa/IosInstallSheet';
 import { LockScreen } from './components/security/LockScreen';
 import { SetupVaultScreen } from './components/security/SetupVaultScreen';
 import { EditTransactionSheet } from './components/transactions/EditTransactionSheet';
@@ -55,6 +56,7 @@ function AppShell() {
       <EditTransactionSheet />
       <MonthlyBudgetSheet />
       <ProfileAvatarSheet />
+      <IosInstallSheet />
       <Toast />
     </div>
   );

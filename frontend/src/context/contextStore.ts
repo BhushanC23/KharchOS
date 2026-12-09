@@ -22,6 +22,7 @@ import type {
   TransactionType,
 } from '../types/finance';
 import type { ApiCredentials } from '../services/api';
+import type { IosBrowserKind } from '../utils/pwaInstall';
 
 export interface AppContextValue {
   activeTab: NavTab;
@@ -49,6 +50,13 @@ export interface AppContextValue {
   isStandalonePwa: boolean;
   canInstallPwa: boolean;
   promptInstallPwa: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
+  isIosBrowser: boolean;
+  iosBrowserKind: IosBrowserKind;
+  iosInstallSheetOpen: boolean;
+  iosBannerDismissed: boolean;
+  openIosInstallSheet: () => void;
+  closeIosInstallSheet: () => void;
+  dismissIosBanner: () => void;
   profileAvatar: string | null;
   userName: string;
   userSubtitle: string;

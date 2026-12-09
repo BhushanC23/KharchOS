@@ -20,6 +20,7 @@ import type {
   ThemeMode,
 } from '../types/finance';
 import { haptics } from '../utils/haptics';
+import { detectIosInstallEnvironment } from '../utils/pwaInstall';
 import { AppContext } from './contextStore';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -75,6 +76,14 @@ function readInitialUserSubtitle(): string {
   }
 }
 
+function readInitialIosDismissed(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.IOS_INSTALL_DISMISSED) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 function applyThemeToDom(theme: ThemeMode): void {
   const root = document.documentElement;
   root.setAttribute('data-theme', theme);
@@ -121,6 +130,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [isStandalonePwa, setIsStandalonePwa] = useState<boolean>(checkIsStandalone);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [iosEnv] = useState(() => detectIosInstallEnvironment());
+  const [iosInstallSheetOpen, setIosInstallSheetOpen] = useState(false);
+  const [iosBannerDismissed, setIosBannerDismissed] = useState<boolean>(readInitialIosDismissed);
   const [profileAvatar, setProfileAvatar] = useState<string | null>(readInitialProfileAvatar);
   const [userName, setUserName] = useState<string>(readInitialUserName);
   const [userSubtitle, setUserSubtitle] = useState<string>(readInitialUserSubtitle);
@@ -300,6 +312,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const openIosInstallSheet = useCallback(() => {
+    haptics.light();
+    setIosInstallSheetOpen(true);
+  }, []);
+
+  const closeIosInstallSheet = useCallback(() => {
+    setIosInstallSheetOpen(false);
+  }, []);
+
+  const dismissIosBanner = useCallback(() => {
+    haptics.light();
+    setIosBannerDismissed(true);
+    try {
+      localStorage.setItem(STORAGE_KEYS.IOS_INSTALL_DISMISSED, 'true');
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
   const promptInstallPwa = useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
     if (!deferredPrompt) return 'unavailable';
     haptics.light();
@@ -385,6 +416,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setUserName(USER_NAME);
       setUserSubtitle('');
       setProfileSheetOpen(false);
+      setIosBannerDismissed(false);
+      setIosInstallSheetOpen(false);
     };
     window.addEventListener('kharchos:vault-reset', handleVaultReset);
     return () => {
@@ -420,6 +453,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         isStandalonePwa,
         canInstallPwa: deferredPrompt !== null,
         promptInstallPwa,
+        isIosBrowser: iosEnv.isIos && !isStandalonePwa,
+        iosBrowserKind: iosEnv.browserKind,
+        iosInstallSheetOpen,
+        iosBannerDismissed,
+        openIosInstallSheet,
+        closeIosInstallSheet,
+        dismissIosBanner,
         profileAvatar,
         userName,
         userSubtitle,

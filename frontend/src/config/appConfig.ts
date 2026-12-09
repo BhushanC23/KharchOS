@@ -51,4 +51,5 @@ export const STORAGE_KEYS = {
   PROFILE_AVATAR: 'kharchos_profile_avatar',
   USER_NAME: 'kharchos_user_name',
   USER_SUBTITLE: 'kharchos_user_subtitle',
+  IOS_INSTALL_DISMISSED: 'kharchos_ios_install_dismissed',
 } as const;

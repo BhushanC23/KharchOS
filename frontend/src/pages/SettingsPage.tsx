@@ -65,6 +65,8 @@ export function SettingsPage() {
     isStandalonePwa,
     canInstallPwa,
     promptInstallPwa,
+    isIosBrowser,
+    openIosInstallSheet,
     profileAvatar,
     userName,
     userSubtitle,
@@ -1112,12 +1114,14 @@ export function SettingsPage() {
                 ? 'Installed as Standalone PWA'
                 : canInstallPwa
                   ? 'Ready to install on device'
-                  : 'Running in browser mode'}
+                  : isIosBrowser
+                    ? 'Add to iPhone Home Screen'
+                    : 'Running in browser mode'}
             </p>
           </div>
         </div>
 
-        {canInstallPwa && !isStandalonePwa && (
+        {!isStandalonePwa && canInstallPwa && (
           <button
             type="button"
             onClick={() => void promptInstallPwa()}
@@ -1125,6 +1129,17 @@ export function SettingsPage() {
           >
             <Download className="w-3.5 h-3.5" />
             <span>Install App</span>
+          </button>
+        )}
+
+        {!isStandalonePwa && !canInstallPwa && isIosBrowser && (
+          <button
+            type="button"
+            onClick={openIosInstallSheet}
+            className="px-3.5 py-2 rounded-2xl bg-accent text-accent-ink text-xs font-bold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Install on iPhone</span>
           </button>
         )}
       </footer>
