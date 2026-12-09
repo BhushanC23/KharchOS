@@ -13,6 +13,8 @@ export function TopBar() {
     isCloudConfigured,
     connectionStatus,
     jumpToCloudSetup,
+    profileAvatar,
+    openProfileSheet,
   } = useApp();
 
   const { pendingCount, isSyncing, syncNow, showToast } = useFinance();
@@ -74,12 +76,24 @@ export function TopBar() {
       <div className="flex items-center justify-between gap-2">
         {/* Left: Avatar + Greeting */}
         <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="w-10 h-10 rounded-full bg-surface-elevated border border-subtle flex items-center justify-center text-sm font-bold text-accent shrink-0"
-            aria-hidden="true"
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.92 }}
+            onClick={openProfileSheet}
+            aria-label="Edit profile photo"
+            title="Tap to add or edit profile photo"
+            className="w-10 h-10 rounded-full bg-surface-elevated border border-subtle overflow-hidden flex items-center justify-center text-sm font-bold text-accent shrink-0 cursor-pointer hover:border-accent/50 transition-colors"
           >
-            {initial}
-          </div>
+            {profileAvatar ? (
+              <img
+                src={profileAvatar}
+                alt={USER_NAME}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              initial
+            )}
+          </motion.button>
           <div className="min-w-0">
             <h1 className="text-[15px] font-bold tracking-tight text-ink truncate">
               Hi {USER_NAME}

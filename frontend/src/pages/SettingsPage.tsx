@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Camera,
   CheckCircle2,
   Cloud,
   Download,
@@ -29,6 +30,7 @@ import {
   CURRENCY_SYMBOL,
   FEATURES,
   PIN_LENGTH,
+  USER_NAME,
 } from '../config/appConfig';
 import { useApp, useFinance, useSecurity } from '../context/contextStore';
 import {
@@ -41,6 +43,7 @@ import { DEFAULT_GEMINI_MODEL } from '../shared/geminiShared';
 import { getLockoutRemainingMs, verifyPin } from '../services/auth';
 import type { TransactionType } from '../types/finance';
 import { downloadMonthCsv } from '../utils/csvExport';
+import { getUserInitial } from '../utils/format';
 import { haptics } from '../utils/haptics';
 import { formatMonthYearLabel } from '../utils/istDate';
 import { PinPad } from '../components/security/PinPad';
@@ -63,6 +66,8 @@ export function SettingsPage() {
     isStandalonePwa,
     canInstallPwa,
     promptInstallPwa,
+    profileAvatar,
+    openProfileSheet,
   } = useApp();
 
   const {
@@ -434,9 +439,51 @@ export function SettingsPage() {
 
   const activePinValue =
     pinStage === 'current' ? currentPin : pinStage === 'next' ? nextPin : confirmPin;
+  const userInitial = getUserInitial(USER_NAME);
 
   return (
     <div className="space-y-4">
+      {/* 0. Account Profile Photo Card */}
+      <section className="rounded-3xl bento-card p-5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={openProfileSheet}
+            aria-label="Edit profile photo"
+            className="relative w-14 h-14 rounded-full bg-surface-elevated border border-subtle overflow-hidden flex items-center justify-center text-lg font-extrabold text-accent shrink-0 cursor-pointer hover:border-accent/60 transition-colors"
+          >
+            {profileAvatar ? (
+              <img
+                src={profileAvatar}
+                alt={USER_NAME}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              userInitial
+            )}
+            <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full bg-accent text-accent-ink flex items-center justify-center shadow-xs">
+              <Camera className="w-2.5 h-2.5" strokeWidth={2.5} />
+            </span>
+          </button>
+
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-ink truncate">{USER_NAME}</h2>
+            <p className="text-[11px] text-ink-muted truncate">
+              {profileAvatar ? 'Custom profile photo active' : 'Default initial avatar'}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={openProfileSheet}
+          className="px-3.5 py-2 rounded-2xl bg-accent/15 border border-accent/30 text-accent text-xs font-bold flex items-center gap-1.5 shrink-0 hover:bg-accent/20 cursor-pointer"
+        >
+          <Camera className="w-3.5 h-3.5" />
+          <span>{profileAvatar ? 'Edit Photo' : 'Add Photo'}</span>
+        </button>
+      </section>
+
       {/* 1. Cloud Excel Connection Card */}
       <section
         ref={cloudCardRef}

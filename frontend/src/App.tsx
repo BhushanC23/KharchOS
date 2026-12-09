@@ -3,6 +3,7 @@ import { MonthlyBudgetSheet } from './components/budget/MonthlyBudgetSheet';
 import { Toast } from './components/common/Toast';
 import { BottomNav } from './components/layout/BottomNav';
 import { TopBar } from './components/layout/TopBar';
+import { ProfileAvatarSheet } from './components/profile/ProfileAvatarSheet';
 import { LockScreen } from './components/security/LockScreen';
 import { SetupVaultScreen } from './components/security/SetupVaultScreen';
 import { EditTransactionSheet } from './components/transactions/EditTransactionSheet';
@@ -53,6 +54,7 @@ function AppShell() {
       <QuickAddSheet />
       <EditTransactionSheet />
       <MonthlyBudgetSheet />
+      <ProfileAvatarSheet />
       <Toast />
     </div>
   );

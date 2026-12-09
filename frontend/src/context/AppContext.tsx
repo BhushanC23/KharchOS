@@ -49,6 +49,15 @@ function readInitialPrivacy(): boolean {
   }
 }
 
+function readInitialProfileAvatar(): string | null {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.PROFILE_AVATAR);
+    return saved && saved.startsWith('data:image/') ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 function applyThemeToDom(theme: ThemeMode): void {
   const root = document.documentElement;
   root.setAttribute('data-theme', theme);
@@ -95,6 +104,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [isStandalonePwa, setIsStandalonePwa] = useState<boolean>(checkIsStandalone);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [profileAvatar, setProfileAvatar] = useState<string | null>(readInitialProfileAvatar);
+  const [profileSheetOpen, setProfileSheetOpen] = useState(false);
   const startupPingDoneRef = useRef(false);
 
   const setActiveTab = useCallback((tab: NavTab) => {
@@ -226,6 +237,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const openProfileSheet = useCallback(() => {
+    haptics.light();
+    setProfileSheetOpen(true);
+  }, []);
+
+  const closeProfileSheet = useCallback(() => {
+    setProfileSheetOpen(false);
+  }, []);
+
+  const saveProfileAvatar = useCallback((dataUrl: string) => {
+    setProfileAvatar(dataUrl);
+    try {
+      localStorage.setItem(STORAGE_KEYS.PROFILE_AVATAR, dataUrl);
+    } catch {
+      // Ignore storage quota errors cleanly
+    }
+  }, []);
+
+  const removeProfileAvatar = useCallback(() => {
+    setProfileAvatar(null);
+    try {
+      localStorage.removeItem(STORAGE_KEYS.PROFILE_AVATAR);
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
+
   const promptInstallPwa = useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
     if (!deferredPrompt) return 'unavailable';
     haptics.light();
@@ -307,6 +345,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setConnectionMeta(INITIAL_META);
       setHistoryCategoryFilter(null);
       setActiveTabState('home');
+      setProfileAvatar(null);
+      setProfileSheetOpen(false);
     };
     window.addEventListener('kharchos:vault-reset', handleVaultReset);
     return () => {
@@ -342,6 +382,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         isStandalonePwa,
         canInstallPwa: deferredPrompt !== null,
         promptInstallPwa,
+        profileAvatar,
+        profileSheetOpen,
+        openProfileSheet,
+        closeProfileSheet,
+        saveProfileAvatar,
+        removeProfileAvatar,
       }}
     >
       {children}

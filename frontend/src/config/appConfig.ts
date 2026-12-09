@@ -48,4 +48,5 @@ export const STORAGE_KEYS = {
   AI_INSIGHTS_CACHE: 'kharchos_ai_insights_cache',
   USER_AI_KEY: 'kharchos_gemini_api_key',
   USER_AI_MODEL: 'kharchos_gemini_model',
+  PROFILE_AVATAR: 'kharchos_profile_avatar',
 } as const;

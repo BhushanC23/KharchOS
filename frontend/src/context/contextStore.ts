@@ -49,6 +49,12 @@ export interface AppContextValue {
   isStandalonePwa: boolean;
   canInstallPwa: boolean;
   promptInstallPwa: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
+  profileAvatar: string | null;
+  profileSheetOpen: boolean;
+  openProfileSheet: () => void;
+  closeProfileSheet: () => void;
+  saveProfileAvatar: (dataUrl: string) => void;
+  removeProfileAvatar: () => void;
 }
 
 export interface SecurityContextValue {
